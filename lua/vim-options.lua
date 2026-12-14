@@ -89,9 +89,8 @@ vim.keymap.set("v", "P", '"0P', { noremap = true, desc = "Paste before cursor fr
 -- disable scroll
 vim.o.mouse = ""
 
--- Подсветка синтаксиса
-vim.cmd('syntax on')
-vim.cmd('filetype plugin indent on')
+-- Подсветка синтаксиса и filetype plugin indent в Neovim включены по умолчанию.
+-- Явный `syntax on` здесь определял filetype файла ДО включения LSP, и lua_ls не стартовал.
 
 -- Убираем жирный фон у границы и делаем его прозрачным
 vim.api.nvim_set_hl(0, "FloatBorder", { link = "Normal" })
