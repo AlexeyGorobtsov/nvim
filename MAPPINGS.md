@@ -226,6 +226,7 @@ V выделить функцию  →  <leader>bi  →  «почему тут �
 |---|---|
 | `<leader>mr` | включить / выключить рендер markdown (`:MarkdownRender`) |
 | `<leader>uc` | подсветка кириллицы в коде (`:CyrillicHighlightToggle`) |
+| `<leader>ur` | раскраска Python/JS/TS по кругу: catppuccin → роли → три цвета (`:CodeRoles off\|roles\|three`) |
 
 ---
 
@@ -234,6 +235,7 @@ V выделить функцию  →  <leader>bi  →  «почему тут �
 Изменения (2026-12-15):
 - Размеры окон: `Shift+стрелки` → режим `<leader>w`, потому что Apple Terminal не передаёт `Shift+стрелки`.
 - Формат LSP: добавлен `<leader>i`, `<leader>cf` остался.
+- Python/JS/TS: включён treesitter, добавлена раскраска по ролям `<leader>ur` (`lua/plugins/code-roles.lua`).
 
 Исправленные конфликты (2026-10-25):
 - Формат LSP: `<leader>f` → `<leader>cf`. Раньше `<leader>f` был ещё и префиксом поиска и срабатывал с задержкой в 1с.
