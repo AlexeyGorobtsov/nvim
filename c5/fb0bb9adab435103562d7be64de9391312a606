@@ -1,0 +1,29 @@
+lua/local-plugins/cyrillic-highlight/init.lua
+  s_6743568d42864c::t_d1221689f815c6 69-70
+lua/vim-options.lua
+  s_6743568d42864c::t_a57ae9b9f681f8 72-76
+  s_6743568d42864c::t_a0f971e7973cf2 12
+  s_6743568d42864c::t_3e9a33ee178d8f 26-30
+lua/local-plugins/taskrunner/init.lua
+  s_6743568d42864c::t_7c2565e76becee 505-506
+lua/local-plugins/markdown-render/highlights.lua
+  s_6743568d42864c::t_ceeb5e8fa842fa 40-45,48-61
+  s_6743568d42864c::t_fb4766565822f2 18-21,31-37
+  s_6743568d42864c::t_3d29eee5d1953e 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5-gigacode.5",
+  "base_commit_sha": "c5fb0bb9adab435103562d7be64de9391312a606",
+  "prompts": {},
+  "sessions": {
+    "s_6743568d42864c": {
+      "agent_id": {
+        "tool": "gigacode_cli_agent",
+        "id": "b7c4deca-7dc3-4154-9b48-ef3b08b6fdff",
+        "model": "DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "18282607 <AViGorobtsov@sberbank.ru>"
+    }
+  }
+}
