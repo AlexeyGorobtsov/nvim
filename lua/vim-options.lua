@@ -69,11 +69,24 @@ vim.keymap.set({ "n", "t" }, "<C-l>", "<cmd>wincmd l<CR>", { desc = "Move to win
 vim.keymap.set("n", "<leader>v", "<cmd>vsplit<CR>", { desc = "Vertical split" })
 vim.keymap.set("n", "<leader>s", "<cmd>split<CR>", { desc = "Horizontal split" })
 vim.keymap.set("n", "<leader>=", "<C-w>=", { desc = "Equalize windows" })
--- Размеры окон: Apple Terminal не передаёт Shift+стрелки, Ctrl+стрелки забирает macOS
-vim.keymap.set("n", "<leader>+", "<cmd>resize +2<CR>", { desc = "Increase window height" })
-vim.keymap.set("n", "<leader>-", "<cmd>resize -2<CR>", { desc = "Decrease window height" })
-vim.keymap.set("n", "<leader>>", "<cmd>vertical resize +4<CR>", { desc = "Increase window width" })
-vim.keymap.set("n", "<leader><", "<cmd>vertical resize -4<CR>", { desc = "Decrease window width" })
+-- Размеры окон: <leader>w, затем h/j/k/l или стрелки (можно зажать), любая другая клавиша — выход.
+-- Отдельный режим, т.к. Apple Terminal не передаёт Shift+стрелки, а Ctrl+стрелки забирает macOS
+local function resize_mode()
+  local step = {
+    h = "vertical resize -4", ["<Left>"]  = "vertical resize -4",
+    l = "vertical resize +4", ["<Right>"] = "vertical resize +4",
+    j = "resize -2",          ["<Down>"]  = "resize -2",
+    k = "resize +2",          ["<Up>"]    = "resize +2",
+  }
+  while true do
+    vim.cmd.redraw()
+    local ok, ch = pcall(vim.fn.getcharstr)
+    local cmd = ok and step[vim.fn.keytrans(ch)]
+    if not cmd then break end
+    vim.cmd(cmd)
+  end
+end
+vim.keymap.set("n", "<leader>w", resize_mode, { desc = "Resize mode (hjkl / arrows)" })
 
 -- Custom keymaps
 vim.keymap.set("n", "<leader>h", ":nohlsearch<CR>", { desc = "Clear search highlighting" })

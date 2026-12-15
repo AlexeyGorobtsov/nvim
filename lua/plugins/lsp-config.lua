@@ -403,10 +403,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
     -- Действия
     map("n", "<leader>rn", vim.lsp.buf.rename, "Rename")
     map({ "n", "v" }, "<leader>ca", vim.lsp.buf.code_action, "Code Action")
-    -- <leader>f — префикс поиска (<leader>ff, <leader>fg...), поэтому формат на <leader>cf (рядом с <leader>ca)
-    map("n", "<leader>cf", function()
-      vim.lsp.buf.format({ async = true })
-    end, "Format")
+    -- <leader>f — префикс поиска (<leader>ff, <leader>fg...), поэтому формат на <leader>i (и <leader>cf)
+    for _, lhs in ipairs({ "<leader>i", "<leader>cf" }) do
+      map("n", lhs, function()
+        vim.lsp.buf.format({ async = true })
+      end, "Format")
+    end
 
     -- Справка по LSP
     map("n", "<leader>?", function()
@@ -435,7 +437,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 ⚡ ДЕЙСТВИЯ:
   <leader>rn  - переименовать
   <leader>ca  - быстрые исправления
-  <leader>cf  - форматировать код
+  <leader>i   - форматировать код (или <leader>cf)
   <leader>F   - Python: fix + импорты + формат (ruff)
 
 🔍 ДИАГНОСТИКА:
