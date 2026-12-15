@@ -9,7 +9,7 @@ vim.opt.relativenumber = true -- Show relative line numbers for easier navigatio
 vim.opt.scrolloff = 8         -- Keep 8 lines visible above/below cursor when scrolling
 vim.opt.smartindent = true    -- Smart auto-indenting
 vim.opt.syntax = "on"         -- Enable syntax highlighting
-vim.o.termguicolors = true    -- Enable true color support
+-- vim.o.termguicolors = true    -- Enable true color support (Apple Terminal: только 256 цветов)
 
 -- Force UTF-8
 vim.opt.encoding = "utf-8"
@@ -23,9 +23,11 @@ vim.opt.clipboard = "unnamedplus" -- Use system clipboard
 
 -- Color scheme
 vim.cmd('colorscheme catppuccin')
-vim.env.TERM = "xterm-256color"
-vim.opt.termguicolors = true
-vim.env.COLORTERM = "truecolor"
+-- Apple Terminal не поддерживает truecolor: принудительные termguicolors/COLORTERM
+-- дают неверные цвета, поэтому используем 256-цветную (cterm) палитру темы.
+-- vim.env.TERM = "xterm-256color"
+-- vim.opt.termguicolors = true
+-- vim.env.COLORTERM = "truecolor"
 
 
 
@@ -67,11 +69,11 @@ vim.keymap.set({ "n", "t" }, "<C-l>", "<cmd>wincmd l<CR>", { desc = "Move to win
 vim.keymap.set("n", "<leader>v", "<cmd>vsplit<CR>", { desc = "Vertical split" })
 vim.keymap.set("n", "<leader>s", "<cmd>split<CR>", { desc = "Horizontal split" })
 vim.keymap.set("n", "<leader>=", "<C-w>=", { desc = "Equalize windows" })
--- Shift+стрелки, т.к. Ctrl+стрелки в macOS перехватывает система (Spaces / Mission Control)
-vim.keymap.set({ "n", "t" }, "<S-Up>", "<cmd>resize +2<CR>", { desc = "Increase window height" })
-vim.keymap.set({ "n", "t" }, "<S-Down>", "<cmd>resize -2<CR>", { desc = "Decrease window height" })
-vim.keymap.set({ "n", "t" }, "<S-Left>", "<cmd>vertical resize -4<CR>", { desc = "Decrease window width" })
-vim.keymap.set({ "n", "t" }, "<S-Right>", "<cmd>vertical resize +4<CR>", { desc = "Increase window width" })
+-- Размеры окон: Apple Terminal не передаёт Shift+стрелки, Ctrl+стрелки забирает macOS
+vim.keymap.set("n", "<leader>+", "<cmd>resize +2<CR>", { desc = "Increase window height" })
+vim.keymap.set("n", "<leader>-", "<cmd>resize -2<CR>", { desc = "Decrease window height" })
+vim.keymap.set("n", "<leader>>", "<cmd>vertical resize +4<CR>", { desc = "Increase window width" })
+vim.keymap.set("n", "<leader><", "<cmd>vertical resize -4<CR>", { desc = "Decrease window width" })
 
 -- Custom keymaps
 vim.keymap.set("n", "<leader>h", ":nohlsearch<CR>", { desc = "Clear search highlighting" })

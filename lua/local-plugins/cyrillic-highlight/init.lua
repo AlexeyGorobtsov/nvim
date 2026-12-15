@@ -66,6 +66,8 @@ M.enable = function()
   vim.api.nvim_set_hl(0, "CyrillicInLatin", {
     bg = "#ff6b6b",
     fg = "#ffffff",
+    ctermbg = 203,
+    ctermfg = 231,
     bold = true,
   })
 
