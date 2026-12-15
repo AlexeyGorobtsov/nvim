@@ -1,0 +1,14 @@
+gitconfig
+  h_56d46d3d26d083 1-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5-gigacode.5",
+  "base_commit_sha": "f792ec3b9fe766e16b3077c050a44dd6aef4ac88",
+  "prompts": {},
+  "humans": {
+    "h_56d46d3d26d083": {
+      "author": "18282607 <AViGorobtsov@sberbank.ru>"
+    }
+  }
+}
