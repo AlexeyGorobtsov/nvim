@@ -480,6 +480,13 @@ vim.diagnostic.config({
   },
 })
 
+-- В diff-режиме (git difftool запускает `nvim -d`) диагностику не показываем:
+-- временные файлы лежат вне проекта, и LSP выдаёт ложные ошибки.
+-- Вернуть вручную: :lua vim.diagnostic.enable()
+if vim.list_contains(vim.v.argv, "-d") then
+  vim.diagnostic.enable(false)
+end
+
 -- Навигация по диагностике
 vim.keymap.set("n", "[d", function() vim.diagnostic.jump({ count = -1, float = true }) end, { desc = "Previous Diagnostic" })
 vim.keymap.set("n", "]d", function() vim.diagnostic.jump({ count = 1, float = true }) end, { desc = "Next Diagnostic" })
