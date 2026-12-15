@@ -1,0 +1,17 @@
+[trace2]
+	eventTarget = af_unix:stream:/Users/18282607/.gigacode/git-ai/internal/daemon/trace2.sock
+	eventNesting = 0
+[core]
+	editor = nvim
+[difftool]
+	prompt = true
+[merge]
+	tool = nvimdiff
+[mergetool]
+	prompt = false
+[mergetool "nvimdiff"]
+	layout = BASE,MERGED + BASE,LOCAL + BASE,REMOTE
+[user]
+	email = AViGorobtsov@sberbank.ru
+	name = 18282607
+
