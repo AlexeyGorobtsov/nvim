@@ -65,7 +65,7 @@ local captures = {
   ["tag.delimiter"] = "punct",
 }
 
--- Semantic tokens от LSP (ts_ls) рисуются поверх treesitter
+-- Semantic tokens от LSP (tsgo) рисуются поверх treesitter
 local lsp_types = {
   variable = "variable", parameter = "variable", property = "variable",
   enumMember = "variable", namespace = "variable",

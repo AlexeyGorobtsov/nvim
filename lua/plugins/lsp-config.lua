@@ -89,51 +89,82 @@ vim.lsp.config("*", {
   capabilities = capabilities,
 })
 
--- TypeScript/JavaScript
-vim.lsp.config.ts_ls = {
-  cmd = { "typescript-language-server", "--stdio" },
+-- TypeScript/JavaScript: нативный сервер из TypeScript 7 (npm i -g typescript)
+vim.lsp.config.tsgo = {
+  cmd = { "tsc", "--lsp", "--stdio" },
   filetypes = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
   root_markers = { "package.json", "tsconfig.json", "jsconfig.json", ".git" },
   settings = {
     typescript = {
       inlayHints = {
-        includeInlayParameterNameHints = 'all',
+        parameterNames = { enabled = "all" },
       },
       suggest = {
         autoImports = true,
-        paths = true,
+        includeCompletionsForImportStatements = true,
       },
       preferences = {
-        includePackageJsonAutoImports = "on",
-        importModuleSpecifierPreference = "relative",
+        importModuleSpecifier = "relative",
         importModuleSpecifierEnding = "minimal", -- без .js
       },
     },
     javascript = {
       inlayHints = {
-        includeInlayParameterNameHints = 'all',
+        parameterNames = { enabled = "all" },
+        parameterTypes = { enabled = true },
       },
       suggest = {
         autoImports = true,
-        paths = true,
+        includeCompletionsForImportStatements = true,
       },
       preferences = {
-        includePackageJsonAutoImports = "on",
-        importModuleSpecifierPreference = "relative", -- ← ВАЖНО!
+        importModuleSpecifier = "relative", -- ← ВАЖНО!
         importModuleSpecifierEnding = "minimal",
-        quotePreference = "single",                   -- использовать одинарные кавычки
-        includeInlayFunctionParameterTypeHints = true,
+        quoteStyle = "single",              -- использовать одинарные кавычки
       },
-    },
-  },
-  init_options = {
-    preferences = {
-      includeCompletionsForModuleExports = true,
-      includeCompletionsWithInsertText = true,
-      includeCompletionsForImportStatements = true,
     },
   },
 }
+-- Линтер выбирается по проекту: есть biome.json выше по дереву — Biome, иначе ESLint
+local function biome_root(bufnr)
+  local configs = vim.fs.find({ "biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc" }, {
+    path = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr)),
+    upward = true,
+    type = "file",
+    stop = vim.uv.os_homedir(),
+    limit = math.huge,
+  })
+  -- в монорепо конфиги бывают вложенными, корень — самый верхний
+  return configs[#configs] and vim.fs.dirname(configs[#configs])
+end
+
+-- Версия из проекта важнее глобальной (npm i -g @biomejs/biome)
+local function biome_bin(root)
+  for _, bin in ipairs({ root .. "/node_modules/.bin/biome", "biome" }) do
+    if vim.fn.executable(bin) == 1 then return bin end
+  end
+end
+
+-- Biome: линтер + форматтер
+vim.lsp.config.biome = {
+  cmd = function(dispatchers, config)
+    return vim.lsp.rpc.start({ biome_bin(config.root_dir), "lsp-proxy" }, dispatchers, { cwd = config.root_dir })
+  end,
+  filetypes = {
+    "javascript",
+    "javascriptreact",
+    "typescript",
+    "typescriptreact",
+    "json",
+    "jsonc",
+    "css",
+  },
+  root_dir = function(bufnr, on_dir)
+    local root = biome_root(bufnr)
+    if root and biome_bin(root) then on_dir(root) end
+  end,
+}
+
 -- ESLint LSP
 vim.lsp.config.eslint = {
   cmd = { "vscode-eslint-language-server", "--stdio" },
@@ -145,15 +176,22 @@ vim.lsp.config.eslint = {
     "vue",
     "svelte"
   },
-  root_markers = {
-    "eslint.config.js",
-    "eslint.config.mjs",
-    "eslint.config.cjs",
-    ".eslintrc.js",
-    ".eslintrc.json",
-    "package.json",
-    ".git"
-  },
+  root_dir = function(bufnr, on_dir)
+    if biome_root(bufnr) then return end
+    local root = vim.fs.root(bufnr, {
+      {
+        "eslint.config.js",
+        "eslint.config.mjs",
+        "eslint.config.cjs",
+        "eslint.config.ts",
+        ".eslintrc.js",
+        ".eslintrc.json",
+      },
+      "package.json",
+      ".git",
+    })
+    if root then on_dir(root) end
+  end,
   -- Сервер падает, если не передать полный набор настроек (раньше их подставлял nvim-lspconfig)
   settings = {
     validate = "on",
@@ -289,7 +327,7 @@ vim.lsp.config.ruff = {
 -- Включить только те серверы, бинарник которых реально установлен
 -- (иначе nvim спамит ошибкой "cmd not executable" при открытии файла)
 for _, name in ipairs({
-  "ts_ls",
+  "tsgo",
   "eslint",
   "html",
   "cssls",
@@ -303,6 +341,9 @@ for _, name in ipairs({
     vim.lsp.enable(name)
   end
 end
+
+-- Biome сам проверяет бинарник в root_dir (он может лежать в проекте)
+vim.lsp.enable("biome")
 
 -- Горячие клавиши при подключении LSP
 vim.api.nvim_create_autocmd("LspAttach", {
@@ -318,38 +359,34 @@ vim.api.nvim_create_autocmd("LspAttach", {
       vim.keymap.set(mode, lhs, rhs, { buffer = bufnr, desc = desc })
     end
 
-    -- Организовать импорты (добавить недостающие)
-    map("n", "<leader>oi", function()
-      vim.lsp.buf.code_action({
-        apply = true,
-        context = {
-          only = { "source.addMissingImports.ts" },
-          diagnostics = {},
-        },
-      })
-    end, "Organize Imports: Add Missing")
+    if client and client.name == "tsgo" then
+      local function ts_action(kind)
+        return function()
+          vim.lsp.buf.code_action({
+            apply = true,
+            context = { only = { kind }, diagnostics = {} },
+            -- только от tsgo, иначе на source.fixAll может ответить и eslint
+            filter = function(_, client_id) return client_id == client.id end,
+          })
+        end
+      end
 
-    -- Удалить неиспользуемые импорты
-    map("n", "<leader>ou", function()
-      vim.lsp.buf.code_action({
-        apply = true,
-        context = {
-          only = { "source.removeUnused.ts" },
-          diagnostics = {},
-        },
-      })
-    end, "Organize Imports: Remove Unused")
+      -- Отдельного "добавить импорты" в TS 7 нет: это делает source.fixAll (вместе с другими автофиксами)
+      map("n", "<leader>oi", ts_action("source.fixAll"), "TS: Add Missing Imports (Fix All)")
+      map("n", "<leader>ou", ts_action("source.removeUnusedImports"), "TS: Remove Unused Imports")
+      map("n", "<leader>oa", ts_action("source.organizeImports"), "TS: Organize Imports")
+    end
 
-    -- Все импорты сразу (добавить + удалить лишние)
-    map("n", "<leader>oa", function()
-      vim.lsp.buf.code_action({
-        apply = true,
-        context = {
-          only = { "source.organizeImports.ts" },
-          diagnostics = {},
-        },
-      })
-    end, "Organize All Imports")
+    -- В проектах с Biome <leader>ef вместо :EslintFix применяет безопасные исправления Biome
+    if client and client.name == "biome" then
+      map("n", "<leader>ef", function()
+        vim.lsp.buf.code_action({
+          apply = true,
+          context = { only = { "source.fixAll.biome" }, diagnostics = {} },
+          filter = function(_, client_id) return client_id == client.id end,
+        })
+      end, "Biome: Fix All")
+    end
 
     map("n", "<leader>op", function()
       vim.lsp.buf.code_action({
@@ -406,7 +443,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
     -- <leader>f — префикс поиска (<leader>ff, <leader>fg...), поэтому формат на <leader>i (и <leader>cf)
     for _, lhs in ipairs({ "<leader>i", "<leader>cf" }) do
       map("n", lhs, function()
-        vim.lsp.buf.format({ async = true })
+        -- если в проекте есть Biome, форматирует только он (без tsgo/jsonls/cssls)
+        local biome = vim.lsp.get_clients({ bufnr = bufnr, name = "biome", method = "textDocument/formatting" })[1]
+        vim.lsp.buf.format({ async = true, name = biome and "biome" or nil })
       end, "Format")
     end
 

@@ -152,9 +152,9 @@
 |---|---|
 | `<leader>rn` | переименовать символ везде |
 | `<leader>ca` | code action (быстрые исправления), n и v |
-| `<leader>i` / `<leader>cf` | форматировать через LSP |
+| `<leader>i` / `<leader>cf` | форматировать через LSP (в проектах с `biome.json` — только Biome) |
 | `<leader>F` | Python: ruff fix + импорты + формат |
-| `<leader>oi` | TS: добавить недостающие импорты |
+| `<leader>oi` | TS: добавить недостающие импорты (и другие автофиксы TS: fix all) |
 | `<leader>ou` | TS: удалить неиспользуемые импорты |
 | `<leader>oa` | TS: организовать все импорты |
 | `<leader>op` | Python: организовать импорты (ruff) |
@@ -192,7 +192,7 @@
 
 | Клавиша | Что делает |
 |---|---|
-| `<leader>ef` | `:EslintFix` — eslint --fix текущего файла |
+| `<leader>ef` | `:EslintFix` — eslint --fix текущего файла; в проектах с `biome.json` — исправления Biome |
 | `<leader>pf` | `:PrettierFormat` — prettier текущего файла |
 
 Ещё команда без маппинга: `:GroovyLint`.
