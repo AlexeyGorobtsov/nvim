@@ -13,7 +13,6 @@ local palette = {
   peach  = { "#fab387", 216, "#fe640b", 202 },
   mauve  = { "#cba6f7", 183, "#8839ef", 93 },
   green  = { "#a6e3a1", 114, "#40a02b", 34 },
-  teal   = { "#94e2d5", 158, "#179299", 30 },
 }
 
 -- Порядок ролей = порядок в легенде
@@ -24,7 +23,7 @@ local roles = {
   { id = "call",     label = "функции",    roles = "red",    three = "red" },
   { id = "operator", label = "операторы",  roles = "peach",  three = "red" },
   { id = "control",  label = "управление", roles = "mauve",  three = "red" },
-  { id = "declare",  label = "объявления", roles = "teal",   three = "green" },
+  { id = "declare",  label = "объявления", roles = "green",  three = "green" },
   { id = "punct",    label = "скобки",     roles = "green",  three = "green" },
 }
 
@@ -96,6 +95,7 @@ local function apply()
   for _, role in ipairs(roles) do
     local c = palette[role[M.mode]]
     hl[role.id] = c and { fg = c[light and 3 or 1], ctermfg = c[light and 4 or 2] } or nil
+    if c and role.bold and M.mode == "roles" then hl[role.id].bold = true end
     vim.api.nvim_set_hl(0, "CodeRole_" .. role.id, hl[role.id] or {})
   end
 
