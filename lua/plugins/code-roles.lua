@@ -1,6 +1,7 @@
 -- Подсветка Python / JS / TS через treesitter.
--- Парсеры и queries лежат в ~/.local/share/nvim/site (parser/, queries/).
--- Если их нет (другая машина), pcall оставит обычную regex-подсветку.
+-- Парсеры и queries лежат в этом репозитории: parser/ и queries/.
+-- parser/*.so собраны под macOS arm64; на другой платформе их нужно пересобрать,
+-- иначе pcall оставит обычную regex-подсветку.
 vim.treesitter.language.register("javascript", "javascriptreact")
 vim.treesitter.language.register("tsx", "typescriptreact")
 
