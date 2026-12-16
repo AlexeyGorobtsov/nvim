@@ -233,7 +233,7 @@ V выделить функцию  →  <leader>bi  →  «почему тут �
 ## История изменений
 
 Изменения (2026-12-15):
-- Размеры окон: `Shift+стрелки` → режим `<leader>w`, потому что Apple Terminal не передаёт `Shift+стрелки`.
+- Размеры окон: `Shift+стрелки` или режим `<leader>w`. В Apple Terminal `Shift+↑/↓` нужно добавить в профиль (`\033[1;2A` / `\033[1;2B`).
 - Формат LSP: добавлен `<leader>i`, `<leader>cf` остался.
 - Python/JS/TS: включён treesitter, добавлена раскраска по ролям `<leader>ur` (`lua/plugins/code-roles.lua`).
 

@@ -69,8 +69,13 @@ vim.keymap.set({ "n", "t" }, "<C-l>", "<cmd>wincmd l<CR>", { desc = "Move to win
 vim.keymap.set("n", "<leader>v", "<cmd>vsplit<CR>", { desc = "Vertical split" })
 vim.keymap.set("n", "<leader>s", "<cmd>split<CR>", { desc = "Horizontal split" })
 vim.keymap.set("n", "<leader>=", "<C-w>=", { desc = "Equalize windows" })
--- Размеры окон: <leader>w, затем h/j/k/l или стрелки (можно зажать), любая другая клавиша — выход.
--- Отдельный режим, т.к. Apple Terminal не передаёт Shift+стрелки, а Ctrl+стрелки забирает macOS
+-- Размеры окон: Shift+стрелки (работают и из терминала).
+-- В Apple Terminal Shift+↑/↓ надо добавить в профиль: Settings → Profiles → Keyboard, \033[1;2A и \033[1;2B
+vim.keymap.set({ "n", "t" }, "<S-Up>", "<cmd>resize +2<CR>", { desc = "Increase window height" })
+vim.keymap.set({ "n", "t" }, "<S-Down>", "<cmd>resize -2<CR>", { desc = "Decrease window height" })
+vim.keymap.set({ "n", "t" }, "<S-Left>", "<cmd>vertical resize -4<CR>", { desc = "Decrease window width" })
+vim.keymap.set({ "n", "t" }, "<S-Right>", "<cmd>vertical resize +4<CR>", { desc = "Increase window width" })
+-- Запасной вариант: <leader>w, затем h/j/k/l или стрелки (можно зажать), любая другая клавиша — выход.
 local function resize_mode()
   local step = {
     h = "vertical resize -4", ["<Left>"]  = "vertical resize -4",
@@ -87,6 +92,8 @@ local function resize_mode()
   end
 end
 vim.keymap.set("n", "<leader>w", resize_mode, { desc = "Resize mode (hjkl / arrows)" })
+
+require("shift-enter")
 
 -- Custom keymaps
 vim.keymap.set("n", "<leader>h", ":nohlsearch<CR>", { desc = "Clear search highlighting" })
