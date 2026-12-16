@@ -29,7 +29,16 @@ vim.cmd('colorscheme catppuccin')
 -- vim.opt.termguicolors = true
 -- vim.env.COLORTERM = "truecolor"
 
-
+-- Палитра ANSI для :terminal (catppuccin mocha). Без неё берутся цвета профиля
+-- терминала (в Apple Terminal «Basic» — тёмно-синий и тёмно-красный), и код в ответах Claude почти не видно на тёмном фоне.
+-- Читается при открытии терминала: уже открытые нужно пересоздать.
+local ansi = {
+  "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+  "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+}
+for i, color in ipairs(ansi) do
+  vim.g["terminal_color_" .. (i - 1)] = color
+end
 
 -- Spell checking
 vim.opt.spell = true                     -- Enable spell checking
