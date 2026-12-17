@@ -1,0 +1,19 @@
+lua/shift-enter.lua
+  s_c4e07cab5ca4b1::t_fd82ae8b0ab915 1-5,7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5-gigacode.5",
+  "base_commit_sha": "c9ff819bfb1c2b7411c2d6d6e87224e8bd9b3482",
+  "prompts": {},
+  "sessions": {
+    "s_c4e07cab5ca4b1": {
+      "agent_id": {
+        "tool": "gigacode_cli_agent",
+        "id": "8617399b-0257-40f2-b42b-03480c248e35",
+        "model": "DeepSeek-V4.1-Flash-1214"
+      },
+      "human_author": "18282607 <AViGorobtsov@sberbank.ru>"
+    }
+  }
+}
