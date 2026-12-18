@@ -41,8 +41,15 @@ for i, color in ipairs(ansi) do
 end
 
 -- Spell checking
-vim.opt.spell = true                     -- Enable spell checking
 vim.opt.spelllang = { "en_us", "ru_ru" } -- Set spell check languages to English and Russian
+-- Включаем после первой отрисовки: загрузка русского словаря ~35 мс,
+-- иначе она задерживает появление окна при старте.
+vim.schedule(function()
+  vim.go.spell = true
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.bo[vim.api.nvim_win_get_buf(win)].buftype == "" then vim.wo[win].spell = true end
+  end
+end)
 
 -- Disable spell checking in terminal buffers (it highlights hashes, logs, etc.)
 vim.api.nvim_create_autocmd("TermOpen", {

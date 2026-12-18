@@ -81,3 +81,8 @@ vim.api.nvim_create_user_command('PrettierFormat', function()
 end, {})
 
 vim.keymap.set('n', '<leader>pf', ':PrettierFormat<CR>', { desc = 'Prettier format file' })
+
+-- Шпаргалка по клавишам: открыть MAPPINGS.md обычным буфером
+vim.keymap.set('n', '<leader>M', function()
+  vim.cmd.edit(vim.fn.fnameescape(vim.fn.stdpath('config') .. '/MAPPINGS.md'))
+end, { desc = 'Шпаргалка: MAPPINGS.md' })

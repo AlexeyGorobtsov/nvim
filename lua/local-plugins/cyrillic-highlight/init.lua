@@ -6,6 +6,13 @@ local ns = vim.api.nvim_create_namespace("cyrillic_highlight")
 
 local function highlight_buffer(buf)
   buf = buf or vim.api.nvim_get_current_buf()
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  -- только обычные файлы: терминалы, справка, quickfix, меню плагинов не сканируются
+  if vim.bo[buf].buftype ~= "" then return end
+  -- текст не менялся с прошлого скана (например, просто переключились в окно)
+  local tick = vim.b[buf].changedtick
+  if vim.b[buf].cyrillic_tick == tick then return end
+  vim.b[buf].cyrillic_tick = tick
 
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
 
@@ -53,16 +60,18 @@ end
 
 local timer = nil
 
-local function highlight_buffer_debounced()
+local function highlight_buffer_debounced(args)
   if timer then
     vim.fn.timer_stop(timer)
   end
+  local buf = args and args.buf
   timer = vim.fn.timer_start(100, function()
-    highlight_buffer()
+    timer = nil
+    highlight_buffer(buf)
   end)
 end
 
-M.enable = function()
+M.enable = function(silent)
   vim.api.nvim_set_hl(0, "CyrillicInLatin", {
     bg = "#ff6b6b",
     fg = "#ffffff",
@@ -75,8 +84,8 @@ M.enable = function()
 
   vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost" }, {
     group = group,
-    callback = function()
-      highlight_buffer()
+    callback = function(args)
+      highlight_buffer(args.buf)
     end,
   })
 
@@ -87,7 +96,7 @@ M.enable = function()
 
   highlight_buffer()
 
-  vim.notify("Cyrillic highlight enabled", vim.log.levels.INFO)
+  if silent ~= true then vim.notify("Cyrillic highlight enabled", vim.log.levels.INFO) end
 end
 
 M.disable = function()
@@ -96,6 +105,7 @@ M.disable = function()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+      vim.b[buf].cyrillic_tick = nil
     end
   end
 
@@ -124,7 +134,7 @@ M.setup = function(opts)
   end
 
   if opts.auto_enable ~= false then
-    M.enable()
+    M.enable(true) -- без сообщения при каждом запуске
   end
 end
 

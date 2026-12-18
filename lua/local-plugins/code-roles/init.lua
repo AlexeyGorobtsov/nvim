@@ -89,6 +89,27 @@ local function role_of(capture)
   end
 end
 
+-- Имена захватов из highlights.scm языка (с унаследованными файлами).
+-- Читаем текст, а не vim.treesitter.query.get: тот компилирует запрос
+-- (~430 мс на 4 языка при старте), а нужны только имена. Результат тот же.
+local capture_cache = {}
+local function captures_of(lang)
+  if capture_cache[lang] then return capture_cache[lang] end
+  local seen, list = {}, {}
+  for _, file in ipairs(vim.treesitter.query.get_files(lang, "highlights")) do
+    local fd = io.open(file)
+    if fd then
+      local text = fd:read("*a"):gsub('"[^"\n]*"', ""):gsub(";[^\n]*", "")
+      fd:close()
+      for c in text:gmatch("@([%w_][%w_%.]*)") do
+        if not seen[c] then seen[c] = true; list[#list + 1] = c end
+      end
+    end
+  end
+  capture_cache[lang] = list
+  return list
+end
+
 local function apply()
   local light = vim.o.background == "light"
   local hl = {} -- роль -> атрибуты; в режиме "off" пусто
@@ -106,8 +127,7 @@ local function apply()
 
   -- Группы с суффиксом языка: остальные типы файлов не затрагиваются
   for _, lang in ipairs(langs) do
-    local ok, query = pcall(vim.treesitter.query.get, lang, "highlights")
-    for _, capture in ipairs(ok and query and query.captures or {}) do
+    for _, capture in ipairs(captures_of(lang)) do
       local role = role_of(capture)
       if role then
         set("@" .. capture, lang, role)
