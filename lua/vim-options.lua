@@ -75,11 +75,38 @@ vim.keymap.set("i", "jj", "<C-^>", { desc = "Toggle Russian layout" })
 vim.opt.splitright = true
 vim.opt.splitbelow = true
 
+-- Запущен ли внутри текущего терминала вложенный (n)vim — например, git difftool / mergetool.
+local function term_runs_vim()
+  local pid = vim.b.terminal_job_pid
+  if not pid then return false end
+  local function walk(p, depth)
+    if depth > 6 then return false end
+    for _, child in ipairs(vim.api.nvim_get_proc_children(p) or {}) do
+      local info = vim.api.nvim_get_proc(child)
+      local name = info and info.name or ""
+      if name:match("^n?vim") or name:match("^vimdiff") or name:match("^nvimdiff") then return true end
+      if walk(child, depth + 1) then return true end
+    end
+    return false
+  end
+  return walk(pid, 0)
+end
+
+-- Терминальный маппинг: если внутри терминала вложенный vim — отдаём клавишу ему,
+-- иначе выполняем команду во внешнем nvim.
+local function tmap(lhs, cmd, desc)
+  vim.keymap.set("n", lhs, "<cmd>" .. cmd .. "<CR>", { desc = desc })
+  vim.keymap.set("t", lhs, function()
+    if term_runs_vim() then return lhs end
+    return "<cmd>" .. cmd .. "<CR>"
+  end, { expr = true, desc = desc })
+end
+
 -- Keymaps for window navigation (работают и из терминала)
-vim.keymap.set({ "n", "t" }, "<C-h>", "<cmd>wincmd h<CR>", { desc = "Move to window left" })
-vim.keymap.set({ "n", "t" }, "<C-j>", "<cmd>wincmd j<CR>", { desc = "Move to window below" })
-vim.keymap.set({ "n", "t" }, "<C-k>", "<cmd>wincmd k<CR>", { desc = "Move to window above" })
-vim.keymap.set({ "n", "t" }, "<C-l>", "<cmd>wincmd l<CR>", { desc = "Move to window right" })
+tmap("<C-h>", "wincmd h", "Move to window left")
+tmap("<C-j>", "wincmd j", "Move to window below")
+tmap("<C-k>", "wincmd k", "Move to window above")
+tmap("<C-l>", "wincmd l", "Move to window right")
 
 -- Сплиты и размеры окон
 vim.keymap.set("n", "<leader>v", "<cmd>vsplit<CR>", { desc = "Vertical split" })
@@ -87,10 +114,10 @@ vim.keymap.set("n", "<leader>s", "<cmd>split<CR>", { desc = "Horizontal split" }
 vim.keymap.set("n", "<leader>=", "<C-w>=", { desc = "Equalize windows" })
 -- Размеры окон: Shift+стрелки (работают и из терминала).
 -- В Apple Terminal Shift+↑/↓ надо добавить в профиль: Settings → Profiles → Keyboard, \033[1;2A и \033[1;2B
-vim.keymap.set({ "n", "t" }, "<S-Up>", "<cmd>resize +2<CR>", { desc = "Increase window height" })
-vim.keymap.set({ "n", "t" }, "<S-Down>", "<cmd>resize -2<CR>", { desc = "Decrease window height" })
-vim.keymap.set({ "n", "t" }, "<S-Left>", "<cmd>vertical resize -4<CR>", { desc = "Decrease window width" })
-vim.keymap.set({ "n", "t" }, "<S-Right>", "<cmd>vertical resize +4<CR>", { desc = "Increase window width" })
+tmap("<S-Up>", "resize +2", "Increase window height")
+tmap("<S-Down>", "resize -2", "Decrease window height")
+tmap("<S-Left>", "vertical resize -4", "Decrease window width")
+tmap("<S-Right>", "vertical resize +4", "Increase window width")
 -- Запасной вариант: <leader>w, затем h/j/k/l или стрелки (можно зажать), любая другая клавиша — выход.
 local function resize_mode()
   local step = {
@@ -116,6 +143,7 @@ vim.keymap.set("n", "<leader>h", ":nohlsearch<CR>", { desc = "Clear search highl
 vim.keymap.set("n", "<leader>tn", ":tabnext<CR>", { desc = "Go to next tab" })
 vim.keymap.set("n", "<leader>tp", ":tabprevious<CR>", { desc = "Go to previous tab" })
 vim.keymap.set("n", "<leader>pv", ":Vex<CR>", { noremap = true, desc = "Open vertical explorer" })
+vim.keymap.set("n", "<leader>pe", ":Ex<CR>", { noremap = true, desc = "Open explorer" })
 
 -- Paste from yank register (register 0) instead of default register
 -- This preserves what you've copied when you delete something and then paste
