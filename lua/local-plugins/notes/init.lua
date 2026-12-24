@@ -1,34 +1,65 @@
--- Конспект: сохранять примеры кода и объяснения в markdown-файл.
+-- Конспект: сохранять примеры кода и объяснения в markdown-файлы по темам
+-- (~/notes/git.md, ~/notes/python.md, ...). Тема = имя файла.
 --   M.ask_claude()      — попросить Claude Code (в терминале nvim) записать последний ответ (/note)
 --   M.save_selection()  — дописать выделенный текст (из любого буфера, в т.ч. терминала)
---   M.open()            — открыть конспект
+--   M.open(topic)       — открыть конспект (без темы — выбор из списка)
 local M = {}
 
 local config = {
-  file = vim.fn.expand("~/notes/python.md"),
-  lang = "python",
+  dir = vim.fn.expand("~/notes"),
+  -- тема → язык блока кода; для остальных тем язык = имя темы
+  topics = { git = "bash", python = "python", js = "javascript" },
   prefix = "<leader>k",
   claude_command = "/note",
 }
 
-local function ensure_file()
-  vim.fn.mkdir(vim.fn.fnamemodify(config.file, ":h"), "p")
-  if vim.fn.filereadable(config.file) == 0 then
-    vim.fn.writefile({ "# Конспект по Python", "" }, config.file)
+local NEW_TOPIC = "+ новая тема"
+
+-- Темы из настроек + все файлы, которые уже лежат в папке
+local function list_topics()
+  local set = {}
+  for topic in pairs(config.topics) do set[topic] = true end
+  for _, path in ipairs(vim.fn.glob(config.dir .. "/*.md", true, true)) do
+    set[vim.fn.fnamemodify(path, ":t:r")] = true
   end
+  local topics = vim.tbl_keys(set)
+  table.sort(topics)
+  return topics
 end
 
-local function append(lines)
-  ensure_file()
-  local f = io.open(config.file, "a")
+local function pick_topic(callback)
+  local items = list_topics()
+  table.insert(items, NEW_TOPIC)
+  vim.ui.select(items, { prompt = "Тема конспекта:" }, function(choice)
+    if not choice then return end
+    if choice ~= NEW_TOPIC then return callback(choice) end
+    vim.ui.input({ prompt = "Новая тема: " }, function(name)
+      name = vim.trim(name or ""):gsub("[/%s]+", "-")
+      if name ~= "" then callback(name) end
+    end)
+  end)
+end
+
+-- Путь к файлу темы; если файла ещё нет — создаёт
+local function ensure_file(topic)
+  local file = config.dir .. "/" .. topic .. ".md"
+  vim.fn.mkdir(config.dir, "p")
+  if vim.fn.filereadable(file) == 0 then
+    vim.fn.writefile({ "# Конспект: " .. topic, "" }, file)
+  end
+  return file
+end
+
+local function append(file, lines)
+  local f = io.open(file, "a")
   if not f then
-    vim.notify("Не удалось открыть " .. config.file, vim.log.levels.ERROR)
+    vim.notify("Не удалось открыть " .. file, vim.log.levels.ERROR)
     return false
   end
   f:write(table.concat(lines, "\n") .. "\n")
   f:close()
   -- если конспект открыт в буфере — перечитать
-  local buf = vim.fn.bufnr(config.file)
+  local buf = vim.fn.bufnr(file)
   if buf ~= -1 and not vim.bo[buf].modified then
     vim.api.nvim_buf_call(buf, function() vim.cmd("checktime") end)
   end
@@ -120,43 +151,52 @@ function M.save_selection(as_code)
   lines = clean(lines)
   if #lines == 0 then return end
 
-  vim.ui.input({ prompt = "Заголовок: " }, function(title)
-    if title == nil then return end
-    if title == "" then title = as_code and "Пример" or "Заметка" end
-    local block = { "", "## " .. title, "", "_" .. os.date("%Y-%m-%d") .. "_", "" }
-    if as_code then table.insert(block, "```" .. config.lang) end
-    vim.list_extend(block, lines)
-    if as_code then table.insert(block, "```") end
-    if append(block) then
-      vim.notify("✓ Сохранено в " .. vim.fn.fnamemodify(config.file, ":~"))
-    end
+  pick_topic(function(topic)
+    vim.ui.input({ prompt = "Заголовок: " }, function(title)
+      if title == nil then return end
+      if title == "" then title = as_code and "Пример" or "Заметка" end
+      local block = { "", "## " .. title, "", "_" .. os.date("%Y-%m-%d") .. "_", "" }
+      if as_code then table.insert(block, "```" .. (config.topics[topic] or topic)) end
+      vim.list_extend(block, lines)
+      if as_code then table.insert(block, "```") end
+      local file = ensure_file(topic)
+      if append(file, block) then
+        vim.notify("✓ Сохранено в " .. vim.fn.fnamemodify(file, ":~"))
+      end
+    end)
   end)
 end
 
-function M.open()
-  ensure_file()
+function M.open(topic)
+  if not topic or topic == "" then return pick_topic(M.open) end
+  local file = ensure_file(topic)
   if vim.bo.buftype == "terminal" or vim.api.nvim_buf_get_name(0) ~= "" then
     vim.cmd("vsplit")
   end
-  vim.cmd.edit(vim.fn.fnameescape(config.file))
+  vim.cmd.edit(vim.fn.fnameescape(file))
   vim.cmd("normal! G")
 end
 
 function M.setup(opts)
   config = vim.tbl_deep_extend("force", config, opts or {})
-  config.file = vim.fn.expand(config.file)
+  config.dir = vim.fn.expand(config.dir)
   local p = config.prefix
 
   vim.keymap.set("n", p .. "k", M.ask_claude, { desc = "Конспект: Claude сохраняет последний ответ" })
-  vim.keymap.set("n", p .. "o", M.open, { desc = "Конспект: открыть" })
+  vim.keymap.set("n", p .. "o", function() M.open() end, { desc = "Конспект: открыть" })
   vim.keymap.set("x", p .. "s", function() M.save_selection(false) end, { desc = "Конспект: выделенное как текст" })
   vim.keymap.set("x", p .. "c", function() M.save_selection(true) end, { desc = "Конспект: выделенное как код" })
 
-  vim.api.nvim_create_user_command("Notes", M.open, {})
+  vim.api.nvim_create_user_command("Notes", function(cmd) M.open(cmd.args) end, {
+    nargs = "?",
+    complete = function(lead)
+      return vim.tbl_filter(function(t) return vim.startswith(t, lead) end, list_topics())
+    end,
+  })
 
   -- Подсветка кода внутри ```python ... ``` через treesitter (injections)
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
-    pattern = vim.fn.fnamemodify(config.file, ":h") .. "/*.md",
+    pattern = config.dir .. "/*.md",
     callback = function(args)
       pcall(vim.treesitter.start, args.buf, "markdown")
       vim.wo.conceallevel = 2

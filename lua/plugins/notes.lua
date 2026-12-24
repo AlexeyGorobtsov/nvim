@@ -1,5 +1,6 @@
 require("local-plugins.notes").setup({
-  file = "~/notes/python.md",
-  lang = "python",
+  dir = "~/notes",
+  -- тема (имя файла) → язык блока кода
+  topics = { git = "bash", python = "python", js = "javascript" },
   prefix = "<leader>k",
 })
