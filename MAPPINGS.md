@@ -223,7 +223,7 @@ V выделить функцию  →  <leader>bi  →  «почему тут �
 
 ## Конспект — `lua/plugins/notes.lua`
 
-Файлы по темам: `~/notes/git.md`, `python.md`, `js.md`, … (markdown, код подсвечивается treesitter).
+Файлы по темам лежат в этом репозитории: `~/.config/nvim/notes/git.md`, `python.md`, `js.md`, … (markdown, код подсвечивается treesitter).
 Тема выбирается из списка при сохранении; «+ новая тема» создаёт новый файл. Язык блока кода для темы задаётся в `topics`.
 
 | Клавиша      | Режим | Что делает                                                                                  |
@@ -233,7 +233,7 @@ V выделить функцию  →  <leader>bi  →  «почему тут �
 | `<leader>kc` | v     | дописать выделенное как блок кода                                                           |
 | `<leader>ks` | v     | дописать выделенное как текст                                                               |
 
-В самом Claude Code можно просто набрать `/note`, `/note декораторы` или `/note git патчи` (команда — `~/.claude/commands/note.md`).
+В самом Claude Code можно просто набрать `/note`, `/note декораторы` или `/note git патчи` (команда — `claude/commands/note.md` в этом репозитории; на новом компьютере один раз подключить: `mkdir -p ~/.claude/commands && ln -s ~/.config/nvim/claude/commands/note.md ~/.claude/commands/note.md`).
 
 ```
 Claude объяснил пример  →  <leader>kk  →  «генераторы» Enter  →  <leader>ko  →  python

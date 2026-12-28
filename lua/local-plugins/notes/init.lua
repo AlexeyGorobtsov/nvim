@@ -1,12 +1,12 @@
 -- Конспект: сохранять примеры кода и объяснения в markdown-файлы по темам
--- (~/notes/git.md, ~/notes/python.md, ...). Тема = имя файла.
+-- (notes/git.md, notes/python.md, ... в папке конфига). Тема = имя файла.
 --   M.ask_claude()      — попросить Claude Code (в терминале nvim) записать последний ответ (/note)
 --   M.save_selection()  — дописать выделенный текст (из любого буфера, в т.ч. терминала)
 --   M.open(topic)       — открыть конспект (без темы — выбор из списка)
 local M = {}
 
 local config = {
-  dir = vim.fn.expand("~/notes"),
+  dir = vim.fn.stdpath("config") .. "/notes",
   -- тема → язык блока кода; для остальных тем язык = имя темы
   topics = { git = "bash", python = "python", js = "javascript" },
   prefix = "<leader>k",
