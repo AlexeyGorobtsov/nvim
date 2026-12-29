@@ -3,6 +3,7 @@
 --   M.start()   — отправить агенту команду ревью с точным диапазоном коммитов
 --   M.agent()   — сменить агента в текущей вкладке ревью (claude, codex, …)
 --   M.remove()  — удалить worktree, который больше не нужен
+--   M.pre_pr()  — своя ветка перед PR: ревью и исправления по кругу (pre-pr/pre-pr.py)
 -- Worktree лежат рядом с проектом: <папка проекта>/../.reviews/<проект>/<ветка>
 
 local M = {}
@@ -490,6 +491,43 @@ function M.agent()
   end)
 end
 
+-- ── своя ветка перед PR ───────────────────────────────────
+
+local function run_pre_pr(cwd, report, agent)
+  local script = vim.fs.joinpath(vim.fn.stdpath("config"), "pre-pr", "pre-pr.py")
+  vim.cmd("tabnew")
+  vim.cmd("tcd " .. vim.fn.fnameescape(cwd))
+  local tab = vim.api.nvim_get_current_tabpage()
+  vim.fn.jobstart({ "python3", script, "--agent", agent }, {
+    term = true,
+    cwd = cwd,
+    on_exit = function(_, code)
+      -- 0 — готово, 1 — есть замечания; при остальных отчёт старый или неполный
+      notify(code == 0 and "готово к PR" or code == 1 and "закончено, нужен ты" or "pre-pr остановлен, причина в терминале",
+        code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
+      if code <= 1 and vim.api.nvim_tabpage_is_valid(tab) and vim.uv.fs_stat(report) then
+        vim.api.nvim_win_call(vim.api.nvim_tabpage_get_win(tab), function()
+          vim.cmd("botright vsplit " .. vim.fn.fnameescape(report))
+        end)
+      end
+    end,
+  })
+end
+
+function M.pre_pr()
+  local ok, cwd = git(vim.fn.getcwd(), { "rev-parse", "--show-toplevel" })
+  if not ok then return fail("текущая папка не в git-репозитории") end
+  local on_branch, branch = git(cwd, { "symbolic-ref", "--short", "-q", "HEAD" })
+  if not on_branch then return fail("сейчас не выбрана ветка") end
+  local report = worktree_path(main_root(), "pre-pr/" .. branch) .. ".files/report.md"
+
+  local items = vim.tbl_map(function(a) return { name = a.name, text = "  " .. a.name } end, installed_agents())
+  if #items == 0 then return fail("ни один агент не найден") end
+  open_picker("Перед PR: " .. branch, function() return items end, function(choice)
+    if choice then run_pre_pr(cwd, report, choice.name) end
+  end)
+end
+
 -- ── удалить ───────────────────────────────────────────────
 
 local function close_review(path)
@@ -545,6 +583,7 @@ function M.setup(opts)
   vim.keymap.set("n", p .. "r", M.pick, { desc = "Ревью: выбрать ветку и открыть" })
   vim.keymap.set("n", p .. "s", M.start, { desc = "Ревью: запустить агента" })
   vim.keymap.set("n", p .. "a", M.agent, { desc = "Ревью: сменить агента" })
+  vim.keymap.set("n", p .. "p", M.pre_pr, { desc = "Своя ветка перед PR: ревью и исправления" })
   vim.keymap.set("n", p .. "x", M.remove, { desc = "Ревью: удалить worktree" })
 end
 
