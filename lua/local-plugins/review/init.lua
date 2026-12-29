@@ -1,6 +1,7 @@
 -- Ревью чужой ветки, не трогая свою: отдельный git worktree + .env + агент в новой вкладке.
 --   M.pick()    — выбрать ветку (или #номер PR/MR) и открыть ревью
 --   M.start()   — отправить агенту команду ревью с точным диапазоном коммитов
+--   M.agent()   — сменить агента в текущей вкладке ревью (claude, codex, …)
 --   M.remove()  — удалить worktree, который больше не нужен
 -- Worktree лежат рядом с проектом: <папка проекта>/../.reviews/<проект>/<ветка>
 
@@ -8,8 +9,12 @@ local M = {}
 
 local config = {
   remote = "origin",
-  agent = { "claude" },
-  command = "/code-review %s", -- %s — диапазон <merge-base>..HEAD
+  -- name — имя в списке; cmd — чем запускать; command — что отправить, %s — диапазон <merge-base>..HEAD;
+  -- bin — какую программу искать, если cmd начинается не с неё.
+  -- По умолчанию открывается первый установленный.
+  agents = {
+    { name = "claude", cmd = { "claude" }, command = "/code-review %s" },
+  },
   bases = { "main", "master", "develop", "dev" }, -- кроме них проверяется <remote>/HEAD
   -- неотслеживаемые файлы, которые нужны в worktree (git pathspec)
   copy = { ":(glob)**/.env", ":(glob)**/.env.*", ":(glob).claude/settings.local.json" },
@@ -270,10 +275,39 @@ local function find_tab(path)
   end
 end
 
-local function agent_alive(review)
-  if not vim.api.nvim_buf_is_valid(review.term) then return false end
-  local ok, r = pcall(vim.fn.jobwait, { vim.bo[review.term].channel }, 0)
+local function term_alive(buf)
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then return false end
+  local ok, r = pcall(vim.fn.jobwait, { vim.bo[buf].channel }, 0)
   return ok and r[1] == -1
+end
+
+local function installed_agents()
+  return vim.tbl_filter(function(a)
+    return vim.fn.executable(a.bin or a.cmd[1]) == 1
+  end, config.agents)
+end
+
+-- Запустить агента в текущем окне и запомнить его терминал во вкладке
+local function run_agent(review, agent)
+  vim.cmd("enew")
+  vim.fn.jobstart(agent.cmd, { term = true, cwd = review.path })
+  review.term = vim.api.nvim_get_current_buf()
+  review.agent = agent.name
+  review.command = agent.command
+  review.terms = review.terms or {}
+  review.terms[agent.name] = review.term
+  vim.t.review = review
+
+  -- в список терминалов, чтобы Ctrl+\ скрывал и возвращал именно его
+  local ok, runner = pcall(require, "local-plugins.taskrunner")
+  if ok then
+    table.insert(runner.terminals, {
+      buf = review.term, chan = vim.bo[review.term].channel,
+      name = agent.name .. " " .. review.name, cmd = table.concat(agent.cmd, " "), created = os.time(),
+    })
+    runner.last_terminal = #runner.terminals
+  end
+  vim.cmd("startinsert")
 end
 
 local function open_tab(review)
@@ -291,25 +325,12 @@ local function open_tab(review)
 
   -- справа агент
   vim.cmd("botright vsplit")
-  vim.cmd("enew")
-  local agent = vim.fn.executable(config.agent[1]) == 1 and config.agent or { vim.o.shell }
-  if agent ~= config.agent then
-    notify(config.agent[1] .. " не найден, открываю обычный терминал", vim.log.levels.WARN)
+  local agent = installed_agents()[1]
+  if not agent then
+    notify("ни один агент не найден, открываю обычный терминал", vim.log.levels.WARN)
+    agent = { name = "терминал", cmd = { vim.o.shell } }
   end
-  vim.fn.jobstart(agent, { term = true, cwd = review.path })
-  review.term = vim.api.nvim_get_current_buf()
-  vim.t.review = review
-
-  -- в список терминалов, чтобы Ctrl+\ скрывал и возвращал именно его
-  local ok, runner = pcall(require, "local-plugins.taskrunner")
-  if ok then
-    table.insert(runner.terminals, {
-      buf = review.term, chan = vim.bo[review.term].channel,
-      name = "review " .. review.name, cmd = table.concat(agent, " "), created = os.time(),
-    })
-    runner.last_terminal = #runner.terminals
-  end
-  vim.cmd("startinsert")
+  run_agent(review, agent)
 end
 
 -- ── открыть ревью ─────────────────────────────────────────
@@ -359,7 +380,7 @@ local function prepare(root, name, ref)
   table.insert(note, 1, ("%s ← %s, коммитов: %d"):format(base.ref, name, base.count))
 
   local tab = find_tab(path)
-  if tab and #note == 1 and vim.t[tab].review.range == review.range and agent_alive(vim.t[tab].review) then
+  if tab and #note == 1 and vim.t[tab].review.range == review.range and term_alive(vim.t[tab].review.term) then
     vim.api.nvim_set_current_tabpage(tab)
   else
     if tab then
@@ -426,14 +447,47 @@ end
 function M.start()
   local review = vim.t.review
   if not review then return fail("это не вкладка ревью, сначала " .. config.prefix .. "r") end
+  if not review.command then return fail("здесь обычный терминал, выбери агента: " .. config.prefix .. "a") end
   local chan = vim.api.nvim_buf_is_valid(review.term) and vim.bo[review.term].channel or 0
-  local text = config.command:format(review.range)
+  local text = review.command:gsub("%%s", review.range)
   if chan == 0 or not pcall(vim.api.nvim_chan_send, chan, text) then
-    return fail("терминал агента закрыт")
+    return fail(review.agent .. " закрыт, запустить снова: " .. config.prefix .. "a")
   end
   -- Enter отдельно: иначе TUI примет всё как вставку и не отправит
   vim.defer_fn(function() pcall(vim.api.nvim_chan_send, chan, "\r") end, 150)
-  notify("→ " .. text)
+  notify(review.agent .. " → " .. text)
+end
+
+-- ── сменить агента ────────────────────────────────────────
+
+-- Прежний агент продолжает работать в фоне, к нему можно вернуться этим же меню
+function M.agent()
+  local review = vim.t.review
+  if not review then return fail("это не вкладка ревью, сначала " .. config.prefix .. "r") end
+  local tab = vim.api.nvim_get_current_tabpage()
+
+  local items = vim.tbl_map(function(a)
+    local alive = term_alive((review.terms or {})[a.name])
+    local mark = a.name == review.agent and alive and "●" or alive and "○" or " "
+    return { name = a.name, text = mark .. " " .. a.name, agent = a }
+  end, installed_agents())
+  if #items == 0 then return fail("ни один агент не найден") end
+
+  open_picker("Агент (● текущий, ○ в фоне)", function() return items end, function(choice)
+    if not choice or vim.api.nvim_get_current_tabpage() ~= tab then return end
+
+    -- окно прежнего агента, а если его закрыли — новое справа
+    local win = vim.fn.win_findbuf(review.term)
+    win = vim.tbl_filter(function(w) return vim.api.nvim_win_get_tabpage(w) == tab end, win)[1]
+    if win then vim.api.nvim_set_current_win(win) else vim.cmd("botright vsplit") end
+
+    local buf = (review.terms or {})[choice.name]
+    if not term_alive(buf) then return run_agent(review, choice.agent) end
+    vim.api.nvim_win_set_buf(0, buf)
+    review.term, review.agent, review.command = buf, choice.name, choice.agent.command
+    vim.t.review = review
+    vim.cmd("startinsert")
+  end)
 end
 
 -- ── удалить ───────────────────────────────────────────────
@@ -490,6 +544,7 @@ function M.setup(opts)
   local p = config.prefix
   vim.keymap.set("n", p .. "r", M.pick, { desc = "Ревью: выбрать ветку и открыть" })
   vim.keymap.set("n", p .. "s", M.start, { desc = "Ревью: запустить агента" })
+  vim.keymap.set("n", p .. "a", M.agent, { desc = "Ревью: сменить агента" })
   vim.keymap.set("n", p .. "x", M.remove, { desc = "Ревью: удалить worktree" })
 end
 
