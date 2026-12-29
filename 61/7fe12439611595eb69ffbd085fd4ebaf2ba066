@@ -1,0 +1,14 @@
+notes/temp.md
+  h_56d46d3d26d083 1-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5-gigacode.5",
+  "base_commit_sha": "617fe12439611595eb69ffbd085fd4ebaf2ba066",
+  "prompts": {},
+  "humans": {
+    "h_56d46d3d26d083": {
+      "author": "18282607 <AViGorobtsov@sberbank.ru>"
+    }
+  }
+}
