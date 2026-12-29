@@ -2,7 +2,7 @@
 --   M.pick()    — выбрать ветку (или #номер PR/MR) и открыть ревью
 --   M.start()   — отправить агенту команду ревью с точным диапазоном коммитов
 --   M.agent()   — сменить агента в текущей вкладке ревью (claude, codex, …)
---   M.remove()  — удалить worktree, который больше не нужен
+--   M.remove()  — удалить worktree, который больше не нужен (для pre-pr/* — вместе с веткой и отчётом)
 --   M.pre_pr()  — своя ветка перед PR: ревью и исправления по кругу (pre-pr/pre-pr.py)
 -- Worktree лежат рядом с проектом: <папка проекта>/../.reviews/<проект>/<ветка>
 
@@ -493,15 +493,19 @@ end
 
 -- ── своя ветка перед PR ───────────────────────────────────
 
+local running = {} -- отчёты, над которыми pre-pr.py сейчас работает
+
 local function run_pre_pr(cwd, report, agent)
   local script = vim.fs.joinpath(vim.fn.stdpath("config"), "pre-pr", "pre-pr.py")
   vim.cmd("tabnew")
   vim.cmd("tcd " .. vim.fn.fnameescape(cwd))
   local tab = vim.api.nvim_get_current_tabpage()
+  running[report] = true
   vim.fn.jobstart({ "python3", script, "--agent", agent }, {
     term = true,
     cwd = cwd,
     on_exit = function(_, code)
+      running[report] = nil
       -- 0 — готово, 1 — есть замечания; при остальных отчёт старый или неполный
       notify(code == 0 and "готово к PR" or code == 1 and "закончено, нужен ты" or "pre-pr остановлен, причина в терминале",
         code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
@@ -547,33 +551,119 @@ local function close_review(path)
   end
 end
 
+-- Фиксы, которых нет ни в одной другой ветке. Забранные через cherry-pick не считаются.
+-- nil — проверить не удалось
+local function pending_fixes(root, branch)
+  local ok, log = git(root, {
+    "log", "--format=%H %h %s", "refs/heads/" .. branch, "--not", "--exclude=pre-pr/*", "--branches", "--remotes",
+  })
+  if not ok then return nil, log end
+  local taken = {}
+  local found, cherry = git(root, { "cherry", "refs/heads/" .. branch:gsub("^pre%-pr/", ""), "refs/heads/" .. branch })
+  for sha in (found and cherry or ""):gmatch("%- (%x+)") do taken[sha] = true end
+
+  local fixes = {}
+  for line in vim.gsplit(log, "\n", { trimempty = true }) do
+    local sha, text = line:match("^(%x+) (.*)$")
+    if not taken[sha] then table.insert(fixes, text) end
+  end
+  return fixes
+end
+
+-- Открытые worktree и всё, что осталось от pre-pr: ветка или отчёт без worktree
+local function removable(root)
+  local dir, items, by_path = reviews_dir(root), {}, {}
+  local function add(path, name)
+    if not by_path[path] then
+      by_path[path] = { name = name, text = "  " .. name, path = path }
+      table.insert(items, by_path[path])
+    end
+    return by_path[path]
+  end
+
+  for name, kind in vim.fs.dir(dir) do
+    local path = vim.fs.joinpath(dir, name)
+    if kind == "directory" and is_worktree(path) then
+      add(path, (name:gsub("__", "/")))
+    elseif kind == "directory" and name:match("^pre%-pr__.*%.files$") then
+      add(path:sub(1, -#".files" - 1), (name:sub(1, -#".files" - 1):gsub("__", "/")))
+    end
+  end
+
+  local _, out = git(root, { "for-each-ref", "--format=%(refname)", "refs/heads/pre-pr/" })
+  for ref in out:gmatch("refs/heads/([^\n]+)") do
+    local path = worktree_path(root, ref)
+    -- в worktree может быть открыта чужая ветка с таким же именем, тогда локальную не трогаем
+    local open, head = is_worktree(path), nil
+    if open then _, head = git(path, { "symbolic-ref", "--short", "-q", "HEAD" }) end
+    if not open or head == ref then
+      local item = add(path, ref)
+      item.name, item.text, item.branch = ref, "  " .. ref, ref
+    end
+  end
+  return items
+end
+
+-- worktree → ветка → отчёт: пока worktree есть, git не даст удалить ветку
+local function remove_item(root, item)
+  local files = item.path .. ".files"
+
+  local function remove_rest()
+    if item.branch then
+      git(root, { "worktree", "prune" }) -- папку могли удалить вручную
+      local ok, err = git(root, { "branch", "-D", item.branch })
+      if not ok then return fail(err) end
+    end
+    if vim.uv.fs_stat(files) then
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.startswith(vim.api.nvim_buf_get_name(buf), files .. "/") then
+          pcall(vim.api.nvim_buf_delete, buf, {})
+        end
+      end
+      if vim.fn.delete(files, "rf") ~= 0 then return fail("не удалось удалить " .. files) end
+    end
+    notify("удалено " .. item.name)
+  end
+
+  if not is_worktree(item.path) then return remove_rest() end
+  close_review(item.path)
+  git_async(root, { "worktree", "remove", "--force", item.path }, function(ok, err)
+    if ok then remove_rest() else fail(err) end
+  end)
+end
+
 function M.remove()
   local root = main_root()
   if not root then return fail("текущая папка не в git-репозитории") end
+  local items = removable(root)
+  if #items == 0 then return notify("удалять нечего") end
 
-  local dir, items = reviews_dir(root), {}
-  for name, kind in vim.fs.dir(dir) do
-    if kind == "directory" and is_worktree(dir .. "/" .. name) then
-      local label = name:gsub("__", "/")
-      table.insert(items, { name = label, text = "  " .. label, path = dir .. "/" .. name })
+  open_picker("Удалить ревью", function() return items end, function(item)
+    if not item then return end
+    if running[item.path .. ".files/report.md"] then
+      return fail("pre-pr ещё работает над " .. item.name .. ", дождись конца или закрой его терминал")
     end
-  end
-  if #items == 0 then return notify("открытых ревью нет") end
 
-  open_picker("Удалить ревью", function() return items end, function(choice)
-    if not choice then return end
-    local path = choice.path
-    local _, status = git(path, { "status", "--porcelain" })
-    local commits = own_commits(path)
-    if status ~= "" or commits > 0 then
-      local msg = ("В %s есть несохранённое (своих коммитов: %d):\n%s\n\nУдалить вместе с этим?")
-        :format(choice.name, commits, status)
+    local warn = {}
+    if is_worktree(item.path) then
+      local ok, status = git(item.path, { "status", "--porcelain" })
+      if not ok then return fail(status) end
+      if status ~= "" then table.insert(warn, "Незакоммиченное:\n" .. status) end
+      local commits = item.branch and 0 or own_commits(item.path)
+      if commits > 0 then table.insert(warn, "Своих коммитов: " .. commits) end
+    end
+    if item.branch then
+      local fixes, err = pending_fixes(root, item.branch)
+      if not fixes then return fail(err) end
+      if #fixes > 0 then
+        table.insert(warn, ("Незабранные фиксы (%d):\n%s"):format(#fixes, table.concat(fixes, "\n")))
+      end
+    end
+    if #warn > 0 then
+      local msg = ("%s\n\n%s\n\nУдалить вместе с этим?"):format(item.name, table.concat(warn, "\n\n"))
       if vim.fn.confirm(msg, "&Нет\n&Да, удалить", 1) ~= 2 then return end
     end
-    close_review(path)
-    git_async(root, { "worktree", "remove", "--force", path }, function(ok, err)
-      if ok then notify("удалено " .. choice.name) else fail(err) end
-    end)
+    remove_item(root, item)
   end)
 end
 
@@ -584,7 +674,7 @@ function M.setup(opts)
   vim.keymap.set("n", p .. "s", M.start, { desc = "Ревью: запустить агента" })
   vim.keymap.set("n", p .. "a", M.agent, { desc = "Ревью: сменить агента" })
   vim.keymap.set("n", p .. "p", M.pre_pr, { desc = "Своя ветка перед PR: ревью и исправления" })
-  vim.keymap.set("n", p .. "x", M.remove, { desc = "Ревью: удалить worktree" })
+  vim.keymap.set("n", p .. "x", M.remove, { desc = "Ревью: удалить worktree (pre-pr — с веткой и отчётом)" })
 end
 
 return M
