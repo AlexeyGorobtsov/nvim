@@ -227,13 +227,36 @@ class Journal:
             if item["status"] == "rejected":
                 lines.append(f"- отклонено: {place}. Причина: {item['reason']}")
             elif item["status"] == "fixed":
-                lines.append(f"- исправлено: {place}")
+                decision = f". Решение автора: {item['decision']}" if item.get("decision") else ""
+                lines.append(f"- исправлено: {place}{decision}")
             elif item["status"] in ("note", "ask", "open"):
                 lines.append(f"- уже в отчёте: {place}")
         if not lines:
             return ""
         return ("Эти замечания уже разобраны, повторно их не поднимай. Исключение — исправление, "
                 "которое не работает или само сломало код:\n" + "\n".join(lines))
+
+
+def parse_fix(texts, journal):
+    """«F5 F8, F11» или «F6 возвращать 404»: сначала номера, остальное — решение автора."""
+    chosen = []
+    for text in texts:
+        m = re.match(r"\s*((?:F\d+\b[\s,;:]*)+)(.*)", text, re.S | re.I)
+        if not m:
+            raise Stop(f"не понял «{text}». Примеры: --fix \"F5 F8\" или --fix \"F6 возвращать 404\"")
+        for number in re.findall(r"F\d+", m.group(1).upper()):
+            item = next((i for i in journal.items if i["id"] == number), None)
+            if not item:
+                raise Stop(f"нет замечания {number}")
+            if item["status"] == "fixed":
+                raise Stop(f"{number} уже исправлено: {item['commit']}")
+            if item["status"] == "duplicate":
+                raise Stop(f"{number} — дубль: {item['reason']}")
+            if m.group(2).strip():
+                item["decision"] = m.group(2).strip()
+            if item not in chosen:
+                chosen.append(item)
+    return chosen
 
 
 def describe(item):
@@ -487,7 +510,10 @@ class Pipeline:
     def fix(self, item):
         tree, head = self.p.tree, git(self.p.tree, "rev-parse", "HEAD")
         say(f"Исправляю {item['id']} [{item['priority']}] {item['title']}")
-        extra = ""
+        extra = decision = ""
+        if item.get("decision"):
+            decision = f"Решение автора кода, сделай именно так, даже если выше предложено другое: {item['decision']}\n\n"
+            extra = decision
         for attempt in range(2):
             text = prompt("fix", FINDING=describe(item), EXTRA=extra)
             data = self.fixer.ask("write", f"фикс {item['id']}", text, "status", tree)
@@ -507,7 +533,8 @@ class Pipeline:
             git(tree, "checkout", "--quiet", "--", ".")
             git(tree, "clean", "-fdq")
             if not failed:
-                summary = " ".join(str(data.get("summary") or item["title"]).split())[:100]
+                summary = " ".join(str(data.get("summary") or item["title"]).split())
+                summary = re.sub(r"^fix(\([^)]*\))?:\s*", "", summary, flags=re.I)[:100]
                 code, out, err = run(["git", "commit", "--quiet", "-m", f"fix: {summary}"], tree, timeout=self.args.timeout)
                 if code == 0:
                     discard(self.p)
@@ -519,13 +546,14 @@ class Pipeline:
             names = ", ".join(failed)
             say(f"  ! после исправления падает: {names}" + ("" if attempt else ", вторая попытка"))
             details = "\n\n".join(f"$ {c}\n{o}" for c, o in failed.items())
-            extra = ("Исправление уже внесено в файлы (смотри git diff HEAD), но после него падают проверки. "
+            extra = decision + ("Исправление уже внесено в файлы (смотри git diff HEAD), но после него падают проверки. "
                      f"Доведи его до рабочего состояния:\n\n{details}")
         discard(self.p)
         item.update(status="open", reason=f"исправление откатил: после него падает {names}")
         say("  – откатил, осталось тебе")
 
-    def execute(self, base):
+    def execute(self, base, chosen=()):
+        """chosen — замечания из --fix: чиним только их, остальные не трогаем, затем обычные круги по новым коммитам."""
         p, args, journal = self.p, self.args, self.journal
         head = git(p.tree, "rev-parse", "HEAD")
         reviewed = journal.data["reviewed"]
@@ -534,14 +562,21 @@ class Pipeline:
                      and git(p.tree, "cat-file", "-e", f"{reviewed}^{{commit}}", check=False) is not None
                      and is_ancestor(p.tree, reviewed, head))
         start = reviewed if again else base[1]
-        for item in journal.by("ask", "open", "new"):
-            item["status"] = "new"  # могли исправить руками, перепроверяем
-        for item in journal.by("fixed"):
-            if not is_ancestor(p.tree, item["commit"], head):
-                item["status"] = "new"  # фикс выбросили или влили через squash
-        if start == head and not journal.by("new"):
-            say("С прошлого запуска ничего не изменилось. Полное ревью заново: --full")
-        if again and start != head:
+        if chosen:
+            for item in journal.by("open", "new"):
+                item["status"] = "ask"
+            for item in chosen:
+                item["status"] = "open"
+            journal.save()
+        else:
+            for item in journal.by("ask", "open", "new"):
+                item["status"] = "new"  # могли исправить руками, перепроверяем
+            for item in journal.by("fixed"):
+                if not is_ancestor(p.tree, item["commit"], head):
+                    item["status"] = "new"  # фикс выбросили или влили через squash
+            if start == head and not journal.by("new"):
+                say("С прошлого запуска ничего не изменилось. Полное ревью заново: --full")
+        if again and start != head and not chosen:
             say(f"Полное ревью уже было, смотрю только новое: {reviewed[:8]}..HEAD")
 
         if args.setup:
@@ -560,19 +595,25 @@ class Pipeline:
         else:
             say('! Проверок нет. Задай их: git config --add prepr.check "npm test"')
 
-        for number in range(1, args.rounds + 2):
+        for number in range(0 if chosen else 1, args.rounds + 2):
             say()
-            say(f"── Круг {number} ──")
-            rng = f"{start}..HEAD"
-            if start != head:
-                self.review(rng, full=number == 1 and not again)
+            if number == 0:
+                say("── Выбранные замечания ──")
+                if not again:
+                    start = head  # полного ревью ещё не было, --fix его не заменяет: смотрим только сами фиксы
             else:
-                self.write_diff(f"{base[1]}..HEAD")
-            self.verify(rng if start != head else f"{base[1]}..HEAD")
+                say(f"── Круг {number} ──")
+                rng = f"{start}..HEAD"
+                if start != head:
+                    self.review(rng, full=number == 1 and not again and not chosen)
+                else:
+                    self.write_diff(f"{base[1]}..HEAD")
+                self.verify(rng if start != head else f"{base[1]}..HEAD")
             todo = journal.by("open")
-            if not todo or args.review_only or number > args.rounds:
+            if number and (not todo or args.review_only or number > args.rounds):
                 break
-            start = git(p.tree, "rev-parse", "HEAD")
+            if number:
+                start = git(p.tree, "rev-parse", "HEAD")
             for item in todo:
                 self.fix(item)
                 journal.save()
@@ -586,6 +627,8 @@ class Pipeline:
         if self.broken:
             self.broken = run_checks(p, list(self.broken), args.timeout)
             discard(p)
+        if chosen and not again:
+            self.incomplete.append("полное ревью, запусти без --fix")
         journal.data["base"] = base[1]
         journal.data["reviewed"] = None if self.incomplete else git(p.tree, "rev-parse", "HEAD")
         journal.data["incomplete"], journal.data["broken"] = self.incomplete, list(self.broken)
@@ -617,11 +660,13 @@ def write_report(p, journal):
         out += ["## Нужен ты", ""]
         for i in left:
             out += [describe(i), f"Почему не исправлено: {i['reason']}", ""]
+        out += [f'Исправить со своим решением: `--fix "{left[0]["id"]} как надо сделать"`', ""]
     fixed, notes, rejected = journal.by("fixed"), journal.by("note"), journal.by("rejected")
     if fixed:
         out += ["## Исправлено", ""] + [f"- `{i['commit']}` {i['id']} [{i['priority']}] {i['title']} — {i['file']}:{i['line']}" for i in fixed] + [""]
     if notes:
-        out += ["## P3, на твоё усмотрение", ""] + [f"- {i['id']} {i['file']}:{i['line']} — {i['title']}. {i['fix']}" for i in notes] + [""]
+        out += ["## P3, на твоё усмотрение", ""] + [f"- {i['id']} {i['file']}:{i['line']} — {i['title']}. {i['fix']}" for i in notes] + [
+            "", "Исправить выбранные: `--fix \"" + " ".join(i["id"] for i in notes[:3]) + "\"`", ""]
     if rejected:
         out += ["## Отклонено, больше не поднимается", ""] + [f"- {i['id']} {i['file']}:{i['line']} — {i['title']}. Причина: {i['reason']}" for i in rejected] + [""]
     ahead = git(p.source, "rev-list", "--count", f"{p.branch}..{p.work_branch}", check=False) or "0"
@@ -673,10 +718,15 @@ def main():
     parser.add_argument("--full", action="store_true", help="полное ревью заново, а не только новое")
     parser.add_argument("--review-only", action="store_true", help="только отчёт, без исправлений")
     parser.add_argument("--reject", metavar="'F3 причина'", action="append", help="отклонить замечание навсегда")
+    parser.add_argument("--fix", metavar="'F5 F8'", action="append",
+                        help="исправить выбранные замечания; после номера можно дописать своё решение: 'F6 возвращать 404'")
     parser.add_argument("--check-agent", action="store_true", help="проверить, что агент работает с этими флагами")
     args = parser.parse_args()
     if args.rounds < 0 or args.jobs < 1:
         parser.error("--rounds не меньше 0, --jobs не меньше 1")
+
+    if args.fix and (args.full or args.review_only or args.reject):
+        parser.error("--fix не сочетается с --full, --review-only и --reject")
 
     if args.check_agent:
         return check_agent(args.agent)
@@ -702,13 +752,14 @@ def main():
         say(f"Готово. Отчёт: {p.report}")
         return 0
 
+    chosen = parse_fix(args.fix, journal) if args.fix else []
     base = find_base(p, args.base)
     say(f"{p.branch}: коммитов {base[2]}, сравниваю с {base[0]}")
     prepare_tree(p)
     for old in p.logs.iterdir():
         old.unlink()
     try:
-        Pipeline(p, args, journal).execute(base)
+        Pipeline(p, args, journal).execute(base, chosen)
     except BaseException:
         kill_all()
         journal.data["incomplete"] = ["запуск прерван"]
