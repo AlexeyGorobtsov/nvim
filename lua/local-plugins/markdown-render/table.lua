@@ -12,7 +12,8 @@ function M.split_row(line)
   local trailing_pipe = false
   while i <= n do
     local c = s:sub(i, i)
-    if c == "\\" and i < n then
+    -- внутри `кода` «\» — обычный символ (`Ctrl+\`), экранирует он там только |
+    if c == "\\" and i < n and (not code_run or s:sub(i + 1, i + 1) == "|") then
       buf[#buf + 1] = s:sub(i, i + 1)
       i = i + 2
     elseif c == "`" then

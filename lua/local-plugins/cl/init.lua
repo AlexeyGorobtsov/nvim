@@ -6,12 +6,11 @@ local config = {
   base_url = "https://api.anthropic.com",
   proxy_url = "https://withered-glade-1108.lexa042987.workers.dev",
   proxy_key = nil,
-  model = "claude-opus-5-5",
+  model = "claude-opus-5-6",
   max_tokens = 128000,
   thinking = {
     enabled = true,
-    budget_tokens = 4096, -- only used for models on manual thinking (e.g. Haiku)
-    effort = "medium",    -- low|medium|high|max — used for adaptive-thinking models (Opus/Sonnet/Fable)
+    effort = "medium", -- low|medium|high|max
   },
   timeout = 120,
   store_dir = vim.fn.stdpath("data") .. "/claude_batches",
@@ -30,15 +29,6 @@ local config = {
 }
 
 local cached_key
-
--- Модели, принимающие ТОЛЬКО adaptive thinking (thinking={type="adaptive"}).
--- Передача {type="enabled", budget_tokens=N} на них вернёт 400 Bad Request.
-local ADAPTIVE_THINKING_MODELS = {
-  ["claude-opus-5-5"] = true,
-  ["claude-sonnet-5-5"] = true,
-  ["claude-fable-5-2"] = true,
-  ["claude-mythos-5"] = true,
-}
 
 local function api_base()
   if config.provider == "proxy" then
@@ -224,13 +214,15 @@ local function open_result_win(lines, label)
   end, { buffer = buf, silent = true, desc = "Yank result" })
 end
 
+-- Все модели из M.set_model принимают только adaptive thinking: budget_tokens вернёт 400.
+-- Полностью отключить его у Opus, Sonnet и Fable нельзя, поэтому «off» — это минимальный effort
+-- и ответ без текста рассуждений.
 local function apply_thinking(params)
-  if not (config.thinking and config.thinking.enabled) then return end
-  if ADAPTIVE_THINKING_MODELS[config.model] then
+  if config.thinking.enabled then
     params.thinking = { type = "adaptive", display = "summarized" }
     params.output_config = { effort = config.thinking.effort or "medium" }
   else
-    params.thinking = { type = "enabled", budget_tokens = config.thinking.budget_tokens }
+    params.output_config = { effort = "low" }
   end
 end
 
@@ -282,7 +274,7 @@ local function fetch_results(meta, results_url)
       if obj and obj.result then
         if obj.result.type == "succeeded" and obj.result.message then
         for _, block in ipairs(obj.result.message.content or {}) do
-          if block.type == "thinking" and block.thinking then
+          if block.type == "thinking" and (block.thinking or "") ~= "" then
             vim.list_extend(lines, vim.split("**[thinking]**\n" .. block.thinking .. "\n", "\n"))
             elseif block.type == "text" and block.text then
             vim.list_extend(lines, vim.split(block.text, "\n"))
@@ -446,10 +438,10 @@ end
 -- Функция для быстрой смены модели на лету
 function M.set_model(model_name)
   local models = {
-    haiku = "claude-haiku-4-5-20251001",
-    opus = "claude-opus-5-5",
+    haiku = "claude-haiku-5-5",
+    opus = "claude-opus-5-6",
     fable = "claude-fable-5-2",
-    sonnet = "claude-sonnet-5-5",
+    sonnet = "claude-sonnet-5-6",
   }
 
   local target_model = models[model_name] or model_name
@@ -459,11 +451,10 @@ end
 
 function M.toggle_thinking()
   config.thinking.enabled = not config.thinking.enabled
-  vim.notify("Thinking: " .. (config.thinking.enabled and "on" or "off"))
+  vim.notify("Thinking: " .. (config.thinking.enabled and "on" or "off (effort low, без текста рассуждений)"))
 end
 
--- Глубина рассуждений для моделей с adaptive thinking (Opus/Sonnet/Fable).
--- На Haiku не действует — там используется фиксированный budget_tokens.
+-- Глубина рассуждений, действует на все модели (пока thinking включён)
 function M.set_effort(level)
   local levels = { quick = "low", normal = "medium", deep = "high", max = "max" }
   local target = levels[level] or level

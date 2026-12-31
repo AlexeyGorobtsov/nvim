@@ -203,7 +203,8 @@ end
 
 -- 🔀 Git файлы (с фильтром через rg)
 M.git_files = function()
-  if vim.fn.isdirectory('.git') == 0 then
+  -- в worktree .git — файл, а в подпапке его нет совсем
+  if not vim.fs.root(vim.fn.getcwd(), '.git') then
     vim.notify("❌ Not a git repository", vim.log.levels.ERROR)
     return
   end
@@ -262,7 +263,8 @@ M.live_grep = function()
       vim.fn.shellescape(pattern)
     )
 
-    vim.cmd('cexpr system("' .. cmd:gsub('"', '\\"') .. '")')
+    -- string() экранирует как надо: в "..." Vim съедал бы \b, \( и \. из регулярки
+    vim.cmd("cexpr system(" .. vim.fn.string(cmd) .. ")")
 
     local qf_list = vim.fn.getqflist()
     if #qf_list > 0 then
@@ -319,7 +321,7 @@ M.find_path = function()
           if #files == 1 then
             vim.cmd('edit ' .. vim.fn.fnameescape(files[1]))
             if line_num then
-              vim.api.nvim_win_set_cursor(0, { line_num, 0 })
+              vim.api.nvim_win_set_cursor(0, { math.max(1, math.min(line_num, vim.api.nvim_buf_line_count(0))), 0 })
               vim.cmd('normal! zz')
             end
             vim.notify("📍 " .. files[1] .. (line_num and ":" .. line_num or ""), vim.log.levels.INFO)

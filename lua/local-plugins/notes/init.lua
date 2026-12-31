@@ -177,6 +177,29 @@ function M.open(topic)
   vim.cmd("normal! G")
 end
 
+-- Парсера bash в nvim нет, и treesitter красит весь блок ```bash как комментарий.
+-- Выделяем сами команды; пояснения после # остаются серыми.
+local ns = vim.api.nvim_create_namespace("notes_commands")
+local SHELL = { bash = true, sh = true, zsh = true }
+
+local function highlight_commands(buf)
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local inside, shell = false, false
+  for row, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    local lang = line:match("^%s*```(%w*)")
+    if lang then
+      inside = not inside
+      shell = inside and SHELL[lang] or false
+    elseif shell then
+      local comment = line:match("^%s*()#") or line:match("%s()#%s")
+      local len = comment and comment - 1 or #line
+      if len > 0 then
+        vim.api.nvim_buf_set_extmark(buf, ns, row - 1, 0, { end_col = len, hl_group = "NotesCommand", priority = 200 })
+      end
+    end
+  end
+end
+
 function M.setup(opts)
   config = vim.tbl_deep_extend("force", config, opts or {})
   config.dir = vim.fn.expand(config.dir)
@@ -201,6 +224,12 @@ function M.setup(opts)
       pcall(vim.treesitter.start, args.buf, "markdown")
       vim.wo.conceallevel = 2
     end,
+  })
+
+  vim.api.nvim_set_hl(0, "NotesCommand", { link = "String", default = true })
+  vim.api.nvim_create_autocmd({ "BufReadPost", "TextChanged", "InsertLeave" }, {
+    pattern = config.dir .. "/*.md",
+    callback = function(args) highlight_commands(args.buf) end,
   })
 end
 

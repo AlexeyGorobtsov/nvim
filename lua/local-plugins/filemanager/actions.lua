@@ -41,6 +41,8 @@ function M.create()
       ensure_parent_dirs(full_path)
       if fs.create_file(full_path) then
         vim.notify("✓ Создан файл: " .. input, vim.log.levels.INFO)
+      else
+        vim.notify("Не создан (уже есть или нет прав): " .. input, vim.log.levels.WARN)
       end
     end
 
@@ -90,13 +92,18 @@ function M.rename_file()
     if not name or name == '' or name == file.name then return end
 
     local new_path = state.current_path .. '/' .. name
+    -- на macOS диск не различает регистр: Foo.ts → foo.ts — это тот же файл
+    if fs.exists(new_path) and new_path:lower() ~= file.path:lower() then
+      vim.notify("Уже есть: " .. name, vim.log.levels.WARN)
+      return
+    end
 
     -- Если новое имя содержит /, создать родительские папки
     ensure_parent_dirs(new_path)
 
-    fs.move(file.path, new_path)
+    local err = fs.move(file.path, new_path)
     ui.render()
-    vim.notify("✓ Переименовано", vim.log.levels.INFO)
+    vim.notify(err or "✓ Переименовано", err and vim.log.levels.ERROR or vim.log.levels.INFO)
   end)
 end
 

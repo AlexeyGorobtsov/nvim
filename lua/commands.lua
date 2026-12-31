@@ -26,13 +26,15 @@ vim.api.nvim_create_user_command('EslintFix', function()
   local root_dir = vim.fn.fnamemodify(root, ':h')
   local file = vim.fn.expand('%:p')
 
+  vim.cmd('silent update') -- eslint правит файл на диске, а не буфер
   vim.system(
-    { 'npx', 'eslint', '--fix', file },
+    -- --no-install: без eslint в проекте npx молча скачал бы его из сети
+    { 'npx', '--no-install', 'eslint', '--fix', file },
     { cwd = root_dir },
     vim.schedule_wrap(function(out)
-      if out.code == 0 then
-        vim.cmd('checktime')
-      else
+      -- код 1 = остались ошибки, которые сами не чинятся, но остальное уже исправлено
+      vim.cmd('checktime')
+      if out.code ~= 0 then
         vim.notify(
           out.stderr ~= '' and out.stderr or out.stdout,
           vim.log.levels.ERROR
@@ -42,7 +44,8 @@ vim.api.nvim_create_user_command('EslintFix', function()
   )
 end, {})
 
-vim.keymap.set('n', '<leader>ef', ':EslintFix<CR>', { desc = 'ESLint fix' })
+-- не <leader>ef: из-за него <leader>e (показать ошибку) срабатывал с задержкой в 1с
+vim.keymap.set('n', '<leader>ce', ':EslintFix<CR>', { desc = 'ESLint fix' })
 
 vim.api.nvim_create_user_command('PrettierFormat', function()
   local file = vim.fn.expand('%:p')
@@ -63,8 +66,16 @@ vim.api.nvim_create_user_command('PrettierFormat', function()
 
   local cwd = root and vim.fn.fnamemodify(root, ':h') or vim.fn.getcwd()
 
+  -- версия из проекта важнее глобальной
+  local bin = vim.fs.find('node_modules/.bin/prettier', { upward = true, path = vim.fn.expand('%:p:h') })[1] or 'prettier'
+  if vim.fn.executable(bin) == 0 then
+    vim.notify('Prettier не установлен: npm i -D prettier в проекте или npm i -g prettier', vim.log.levels.WARN)
+    return
+  end
+
+  vim.cmd('silent update') -- prettier правит файл на диске, а не буфер
   vim.system(
-    { 'prettier', '--write', file },
+    { bin, '--write', file },
     { cwd = cwd },
     vim.schedule_wrap(function(out)
       if out.code == 0 then

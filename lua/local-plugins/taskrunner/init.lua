@@ -530,7 +530,7 @@ M.help = function()
     "",
     "  IN TERMINAL",
     "  ──────────────────────────────────────",
-    "  <C-\\><C-n>    Exit terminal mode",
+    "  <Esc><Esc>    Exit terminal mode",
     "",
   }
 

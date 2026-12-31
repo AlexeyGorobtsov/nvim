@@ -33,15 +33,29 @@ function M.paste_file()
 
   local dest = state.current_path .. '/' .. state.clipboard.name
 
+  if fs.exists(dest) then
+    vim.notify("Уже есть, не перезаписываю: " .. state.clipboard.name, vim.log.levels.WARN)
+    return
+  end
+
+  local err
   if state.clipboard.action == 'copy' then
-    fs.copy(state.clipboard.path, dest)
+    err = fs.copy(state.clipboard.path, dest)
   else
-    fs.move(state.clipboard.path, dest)
-    state.clipboard = nil
+    err = fs.move(state.clipboard.path, dest)
+    if not err then state.clipboard = nil end
   end
 
   ui.render()
-  vim.notify("✓ Вставлено", vim.log.levels.INFO)
+  vim.notify(err or "✓ Вставлено", err and vim.log.levels.ERROR or vim.log.levels.INFO)
+end
+
+-- Строки выделения. '< и '> обновляются только после выхода из visual, поэтому берём "v" и "."
+local function visual_range()
+  local a, b = vim.fn.line("v"), vim.fn.line(".")
+  local esc = api.nvim_replace_termcodes('<Esc>', true, false, true)
+  api.nvim_feedkeys(esc, 'n', false)
+  return math.min(a, b), math.max(a, b)
 end
 
 -- Копирование названия
@@ -50,8 +64,7 @@ function M.yank_name()
   local mode = api.nvim_get_mode().mode
 
   if mode == 'v' or mode == 'V' then
-    local start_line = vim.fn.line("'<")
-    local end_line = vim.fn.line("'>")
+    local start_line, end_line = visual_range()
 
     for line = start_line, end_line do
       if line == 3 then
@@ -60,9 +73,6 @@ function M.yank_name()
         table.insert(names, state.files[line - 3].name)
       end
     end
-
-    local esc = api.nvim_replace_termcodes('<Esc>', true, false, true)
-    api.nvim_feedkeys(esc, 'n', false)
   else
     local file = nav.get_current_file()
     if file then
@@ -86,8 +96,7 @@ function M.yank_path()
   local mode = api.nvim_get_mode().mode
 
   if mode == 'v' or mode == 'V' then
-    local start_line = vim.fn.line("'<")
-    local end_line = vim.fn.line("'>")
+    local start_line, end_line = visual_range()
 
     for line = start_line, end_line do
       if line == 3 then
@@ -96,8 +105,6 @@ function M.yank_path()
         table.insert(paths, state.files[line - 3].path)
       end
     end
-
-    vim.cmd('normal! ')
   else
     local file = nav.get_current_file()
     if file then

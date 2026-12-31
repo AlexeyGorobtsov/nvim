@@ -26,27 +26,26 @@ vim.opt.suffixesadd = { ".js", ".jsx", ".ts", ".tsx", ".json", ".py" }
 -- Omnifunc для LSP
 vim.opt.omnifunc = "v:lua.vim.lsp.omnifunc"
 
--- Автодополнение по Tab (как раньше)
-vim.keymap.set("i", "<Tab>", function()
-  if vim.fn.pumvisible() == 1 then
-    return "<C-n>"
-  else
-    return "<Tab>"
-  end
-end, { expr = true })
+-- Tab / Shift+Tab: по вариантам в меню, а внутри сниппета — по его параметрам.
+-- Меню открывается само, поэтому в сниппете оно мешает Tab, только если в нём уже что-то выбрано
+local function tab(key, menu_key, direction)
+  vim.keymap.set("i", key, function()
+    local menu = vim.fn.pumvisible() == 1
+    local selected = menu and vim.fn.complete_info({ "selected" }).selected ~= -1
+    if not selected and vim.snippet.active({ direction = direction }) then
+      return (menu and "<C-e>" or "") .. ("<Cmd>lua vim.snippet.jump(%d)<CR>"):format(direction)
+    end
+    return menu and menu_key or key
+  end, { expr = true, desc = "Next / previous completion or snippet parameter" })
+end
+tab("<Tab>", "<C-n>", 1)
+tab("<S-Tab>", "<C-p>", -1)
 
-vim.keymap.set("i", "<S-Tab>", function()
-  if vim.fn.pumvisible() == 1 then
-    return "<C-p>"
-  else
-    return "<S-Tab>"
-  end
-end, { expr = true })
-
--- Подтверждение через Enter (как раньше)
+-- Enter: выбранный вариант подтвердить. Меню открывается само, поэтому,
+-- если в нём ничего не выбрано, Enter — обычная новая строка
 vim.keymap.set("i", "<CR>", function()
   if vim.fn.pumvisible() == 1 then
-    return "<C-y>"
+    return vim.fn.complete_info({ "selected" }).selected == -1 and "<C-e><CR>" or "<C-y>"
   else
     return "<CR>"
   end
@@ -54,14 +53,21 @@ end, { expr = true })
 
 -- ✅ НОВЫЕ МАППИНГИ ДЛЯ LSP (без Ctrl+Space)
 
--- Ctrl+l - LSP автодополнение (ОСНОВНОЙ)
-vim.keymap.set("i", "<C-l>", "<C-x><C-o>", { desc = "LSP completion" })
+-- Открыть меню вручную; если оно уже открылось само — не трогать
+local function lsp_complete()
+  if vim.fn.pumvisible() == 1 then return "" end
+  if #vim.lsp.get_clients({ bufnr = 0, method = "textDocument/completion" }) == 0 then return "<C-x><C-o>" end
+  return "<Cmd>lua vim.lsp.completion.get()<CR>"
+end
+
+-- Ctrl+l - LSP автодополнение
+vim.keymap.set("i", "<C-l>", lsp_complete, { expr = true, desc = "LSP completion" })
 
 -- Ctrl+k - Параметры функции (как в вашей конфигурации)
 -- Это НЕ будет конфликтовать
 
 -- Alt/Option+Space - альтернатива
-vim.keymap.set("i", "<M-Space>", "<C-x><C-o>", { desc = "LSP completion" })
+vim.keymap.set("i", "<M-Space>", lsp_complete, { expr = true, desc = "LSP completion" })
 
 -- Ctrl+f - автодополнение путей файлов
 vim.keymap.set("i", "<C-f>", "<C-x><C-f>", { desc = "File path completion" })
@@ -75,7 +81,7 @@ vim.keymap.set("i", "<C-n>", function()
     local before_cursor = line:sub(1, vim.api.nvim_win_get_cursor(0)[2])
 
     if before_cursor:match("from%s+['\"]") or before_cursor:match("import.*['\"]") then
-      return "<C-x><C-o>" -- LSP для импортов
+      return lsp_complete() -- LSP для импортов
     else
       return "<C-n>"      -- обычное
     end
@@ -165,6 +171,12 @@ vim.lsp.config.biome = {
   end,
 }
 
+-- Версия ESLint, установленного в проекте (nil — в проекте его нет)
+local function eslint_version(dir)
+  local pkg = vim.fs.find("node_modules/eslint/package.json", { upward = true, path = dir })[1]
+  return pkg and vim.version.parse(vim.json.decode(table.concat(vim.fn.readfile(pkg), "\n")).version)
+end
+
 -- ESLint LSP
 vim.lsp.config.eslint = {
   cmd = { "vscode-eslint-language-server", "--stdio" },
@@ -178,6 +190,8 @@ vim.lsp.config.eslint = {
   },
   root_dir = function(bufnr, on_dir)
     if biome_root(bufnr) then return end
+    -- без ESLint в проекте сервер только ругается "Unable to find ESLint library"
+    if not eslint_version(vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))) then return end
     local root = vim.fs.root(bufnr, {
       {
         "eslint.config.js",
@@ -196,7 +210,7 @@ vim.lsp.config.eslint = {
   settings = {
     validate = "on",
     useESLintClass = false,
-    experimental = { useFlatConfig = false },
+    experimental = vim.empty_dict(),
     codeActionOnSave = { enable = false, mode = "all" },
     format = true,
     quiet = false,
@@ -215,13 +229,14 @@ vim.lsp.config.eslint = {
     local root = config.root_dir
     if root then
       config.settings.workspaceFolder = { uri = vim.uri_from_fname(root), name = vim.fn.fnamemodify(root, ":t") }
-      -- flat config (eslint.config.*) включаем автоматически
-      for _, f in ipairs({ "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts" }) do
-        if vim.uv.fs_stat(root .. "/" .. f) then
-          config.settings.experimental.useFlatConfig = true
-          break
-        end
-      end
+      -- С 8.57 ESLint сам находит eslint.config.*, более старому нужен экспериментальный режим.
+      -- Новым его включать нельзя: в ESLint 10 режим убран, и сервер молчит
+      local version = eslint_version(root)
+      local flat = version and vim.version.lt(version, { 8, 57, 0 })
+        and vim.iter({ "js", "mjs", "cjs", "ts" }):any(function(ext)
+          return vim.uv.fs_stat(root .. "/eslint.config." .. ext) ~= nil
+        end)
+      config.settings.experimental = flat and { useFlatConfig = true } or vim.empty_dict()
     end
   end,
   handlers = {
@@ -324,7 +339,7 @@ vim.lsp.config.ruff = {
   root_markers = { "pyproject.toml", "ruff.toml", ".ruff.toml", ".git" },
 }
 
--- Включить только те серверы, бинарник которых реально установлен
+-- Включить только те серверы, бинарник которых реально установлен (как ставить — notes/nvim.md)
 -- (иначе nvim спамит ошибкой "cmd not executable" при открытии файла)
 for _, name in ipairs({
   "tsgo",
@@ -355,8 +370,30 @@ vim.api.nvim_create_autocmd("LspAttach", {
       client.server_capabilities.hoverProvider = false
     end
 
-    local function map(mode, lhs, rhs, desc)
-      vim.keymap.set(mode, lhs, rhs, { buffer = bufnr, desc = desc })
+    -- Автодополнение по мере ввода (встроенное в nvim): после «.» и других символов,
+    -- которые назвал сервер, меню открывает autotrigger, а на буквах — InsertCharPre
+    if client and client:supports_method("textDocument/completion") then
+      vim.lsp.completion.enable(true, client.id, bufnr, { autotrigger = true })
+      vim.api.nvim_create_autocmd("InsertCharPre", {
+        group = vim.api.nvim_create_augroup("UserAutocomplete" .. bufnr, { clear = true }),
+        buffer = bufnr,
+        callback = function()
+          if vim.fn.pumvisible() == 0 and vim.v.char:match("[%a_]") then
+            vim.schedule(vim.lsp.completion.get) -- символ появится в буфере только после события
+          end
+        end,
+      })
+    end
+
+    local function map(mode, lhs, rhs, desc, opts)
+      vim.keymap.set(mode, lhs, rhs, vim.tbl_extend("force", { buffer = bufnr, desc = desc }, opts or {}))
+    end
+
+    -- Не все серверы умеют declaration (TS) и implementation (Python) — тогда идём к определению
+    local function or_definition(method, fn)
+      return function()
+        if #vim.lsp.get_clients({ bufnr = bufnr, method = method }) > 0 then fn() else vim.lsp.buf.definition() end
+      end
     end
 
     if client and client.name == "tsgo" then
@@ -377,9 +414,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
       map("n", "<leader>oa", ts_action("source.organizeImports"), "TS: Organize Imports")
     end
 
-    -- В проектах с Biome <leader>ef вместо :EslintFix применяет безопасные исправления Biome
+    -- В проектах с Biome <leader>ce вместо :EslintFix применяет безопасные исправления Biome
     if client and client.name == "biome" then
-      map("n", "<leader>ef", function()
+      map("n", "<leader>ce", function()
         vim.lsp.buf.code_action({
           apply = true,
           context = { only = { "source.fixAll.biome" }, diagnostics = {} },
@@ -388,15 +425,15 @@ vim.api.nvim_create_autocmd("LspAttach", {
       end, "Biome: Fix All")
     end
 
-    map("n", "<leader>op", function()
-      vim.lsp.buf.code_action({
-        apply = true,
-        context = { only = { "source.organizeImports.ruff" }, diagnostics = {} },
-      })
-    end, "Python: Organize Imports (ruff)")
-
     -- Python: всё одной кнопкой (fix + imports + format), шаги строго по очереди
     if client and client.name == "ruff" then
+      map("n", "<leader>op", function()
+        vim.lsp.buf.code_action({
+          apply = true,
+          context = { only = { "source.organizeImports.ruff" }, diagnostics = {} },
+        })
+      end, "Python: Organize Imports (ruff)")
+
       local function ruff_action(kind)
         local params = {
           textDocument = vim.lsp.util.make_text_document_params(bufnr),
@@ -429,9 +466,11 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
     -- Навигация
     map("n", "gd", vim.lsp.buf.definition, "Go to Definition")
-    map("n", "gD", vim.lsp.buf.declaration, "Go to Declaration")
-    map("n", "gr", vim.lsp.buf.references, "References")
-    map("n", "gi", vim.lsp.buf.implementation, "Implementation")
+    map("n", "gD", or_definition("textDocument/declaration", vim.lsp.buf.declaration), "Go to Declaration")
+    -- nowait: иначе nvim секунду ждёт встроенные grn, gra, grr, gri, grt, grx
+    map("n", "gr", vim.lsp.buf.references, "References", { nowait = true })
+    map("n", "gi", or_definition("textDocument/implementation", vim.lsp.buf.implementation), "Implementation")
+    map("n", "gy", vim.lsp.buf.type_definition, "Type Definition") -- вместо встроенного grt
     map("n", "K", vim.lsp.buf.hover, "Hover")
     -- В normal-режиме <C-k> занят навигацией по окнам, поэтому подсказка — в insert
     map("i", "<C-k>", vim.lsp.buf.signature_help, "Signature Help")
@@ -442,7 +481,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
     map({ "n", "v" }, "<leader>ca", vim.lsp.buf.code_action, "Code Action")
     -- <leader>f — префикс поиска (<leader>ff, <leader>fg...), поэтому формат на <leader>i (и <leader>cf)
     for _, lhs in ipairs({ "<leader>i", "<leader>cf" }) do
-      map("n", lhs, function()
+      map({ "n", "x" }, lhs, function()
         -- если в проекте есть Biome, форматирует только он (без tsgo/jsonls/cssls)
         local biome = vim.lsp.get_clients({ bufnr = bufnr, name = "biome", method = "textDocument/formatting" })[1]
         vim.lsp.buf.format({ async = true, name = biome and "biome" or nil })
@@ -457,26 +496,29 @@ vim.api.nvim_create_autocmd("LspAttach", {
 ═══════════════════════════════════════
 ⚡ АВТОДОПОЛНЕНИЕ (в режиме вставки):
 
-  Ctrl+l      - LSP автодополнение ⭐⭐⭐
+  Меню открывается само по мере ввода
+  Ctrl+l      - открыть вручную
   Ctrl+f      - файлы и папки
   Ctrl+n      - умное (LSP или обычное)
   Option+Space - LSP (альтернатива)
 
   Tab         - следующий вариант
   Shift+Tab   - предыдущий
-  Enter       - выбрать
+  Enter       - подтвердить (не выбрано — новая строка)
 📍 НАВИГАЦИЯ:
   gd       - перейти к определению
   gD       - перейти к декларации
   gr       - показать все использования
   gi       - перейти к реализации
+  gy       - перейти к типу
   K        - показать документацию
   gK       - подсказка параметров (Ctrl+k в insert)
 
 ⚡ ДЕЙСТВИЯ:
   <leader>rn  - переименовать
   <leader>ca  - быстрые исправления
-  <leader>i   - форматировать код (или <leader>cf)
+  <leader>i   - форматировать код или выделенное (или <leader>cf)
+  <leader>ce  - ESLint / Biome: исправить файл
   <leader>F   - Python: fix + импорты + формат (ruff)
   <leader>oi  - добавить импорт (Python: имя под курсором)
 
@@ -495,11 +537,13 @@ vim.api.nvim_create_autocmd("LspAttach", {
     end, "LSP Help")
 
     -- Inlay hints
-    if client and client:supports_method("textDocument/inlayHint") then
-      map("n", "<leader>th", function()
+    map("n", "<leader>th", function()
+      if #vim.lsp.get_clients({ bufnr = bufnr, method = "textDocument/inlayHint" }) == 0 then
+        vim.notify("LSP: сервер этого файла не показывает типы (inlay hints)", vim.log.levels.WARN)
+      else
         vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled({ bufnr = bufnr }))
-      end, "Toggle Inlay Hints")
-    end
+      end
+    end, "Toggle Inlay Hints")
   end,
 })
 -- Настройка диагностики с иконками

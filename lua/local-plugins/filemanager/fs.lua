@@ -32,9 +32,13 @@ function M.get_files(path)
   return files
 end
 
--- Создать файл
+function M.exists(path)
+  return uv.fs_lstat(path) ~= nil
+end
+
+-- Создать файл ("wx" — не трогать существующий, "w" обнулил бы его)
 function M.create_file(path)
-  local fd = uv.fs_open(path, "w", 420)
+  local fd = uv.fs_open(path, "wx", 420)
   if fd then
     uv.fs_close(fd)
     return true
@@ -47,20 +51,16 @@ function M.create_dir(path)
   return uv.fs_mkdir(path, 493)
 end
 
--- Копировать
+-- Копировать. Возвращает текст ошибки или nil
 function M.copy(src, dest)
-  local cmd = string.format('cp -r %s %s',
-    vim.fn.shellescape(src),
-    vim.fn.shellescape(dest))
-  return vim.fn.system(cmd)
+  local out = vim.fn.system({ 'cp', '-R', src, dest })
+  return vim.v.shell_error ~= 0 and vim.trim(out) or nil
 end
 
--- Переместить
+-- Переместить. Возвращает текст ошибки или nil
 function M.move(src, dest)
-  local cmd = string.format('mv %s %s',
-    vim.fn.shellescape(src),
-    vim.fn.shellescape(dest))
-  return vim.fn.system(cmd)
+  local out = vim.fn.system({ 'mv', src, dest })
+  return vim.v.shell_error ~= 0 and vim.trim(out) or nil
 end
 
 -- Удалить

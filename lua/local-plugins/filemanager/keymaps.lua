@@ -4,7 +4,7 @@ function M.setup(buf)
   local nav = require('local-plugins.filemanager.navigation')
   local clipboard = require('local-plugins.filemanager.clipboard')
   local actions = require('local-plugins.filemanager.actions')
-  local ui = require('.local-plugins.filemanager.ui')
+  local ui = require('local-plugins.filemanager.ui')
   local help = require('local-plugins.filemanager.help')
 
   local opts = { buffer = buf, silent = true }

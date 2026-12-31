@@ -145,12 +145,35 @@ vim.keymap.set("n", "<leader>tp", ":tabprevious<CR>", { desc = "Go to previous t
 vim.keymap.set("n", "<leader>pv", ":Vex<CR>", { noremap = true, desc = "Open vertical explorer" })
 vim.keymap.set("n", "<leader>pe", ":Ex<CR>", { noremap = true, desc = "Open explorer" })
 
--- Paste from yank register (register 0) instead of default register
--- This preserves what you've copied when you delete something and then paste
-vim.keymap.set("n", "p", '"0p', { noremap = true, desc = "Paste from yank register (normal mode)" })
-vim.keymap.set("n", "P", '"0P', { noremap = true, desc = "Paste before cursor from yank register (normal mode)" })
-vim.keymap.set("v", "p", '"0p', { noremap = true, desc = "Paste from yank register (visual mode)" })
-vim.keymap.set("v", "P", '"0P', { noremap = true, desc = "Paste before cursor from yank register (visual mode)" })
+-- p / P вставляют последнее скопированное, а не последнее удалённое (регистр "0).
+-- Скопированное вне nvim (браузер, другой nvim) или через setreg("+") сначала переносится в "0.
+-- Явно указанный регистр ("ap, ""p) работает как обычно.
+local own_clipboard -- что сам nvim последним записал в буфер обмена (y, d, c, x)
+vim.api.nvim_create_autocmd("TextYankPost", {
+  group = vim.api.nvim_create_augroup("UserPaste", { clear = true }),
+  callback = function()
+    local reg = vim.v.event.regname
+    if reg == "" or reg == "+" then own_clipboard = vim.v.event.regcontents end
+  end,
+})
+
+local function sync_clipboard()
+  local ok, lines = pcall(vim.fn.getreg, "+", 1, true)
+  if not ok or #lines == 0 or vim.deep_equal(lines, own_clipboard) then return end
+  vim.fn.setreg("0", lines, vim.fn.getregtype("+"))
+  own_clipboard = lines
+end
+-- при возврате в терминал: чтобы dd перед p не затёр скопированное в браузере
+vim.api.nvim_create_autocmd("FocusGained", { group = "UserPaste", callback = sync_clipboard })
+
+for _, key in ipairs({ "p", "P" }) do
+  vim.keymap.set({ "n", "x" }, key, function()
+    local reg = vim.v.register
+    if reg ~= "+" then return '"' .. reg .. key end
+    sync_clipboard()
+    return '"0' .. key
+  end, { expr = true, desc = "Paste last yank, not last delete" })
+end
 
 -- disable scroll
 vim.o.mouse = ""
