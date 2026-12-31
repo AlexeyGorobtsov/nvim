@@ -73,3 +73,32 @@ AEF-18002
        HintIcon, MetricCard и AiNativeSection вместо локального TooltipProps. Только типы,
        поведение не меняется · −3/+2.
 
+
+
+  Образец есть в create_user в src/services/user.py.
+
+  3. Проверь. В скрипте замени строку с create_role на:
+
+          try:
+              await service.create_role("moderator", "Модератор")
+          except RoleNameTakenError as exc:
+              print("ошибка:", exc.code, exc.detail)
+
+          print("ролей:", len(await service.list_roles()))
+
+  И добавь импорт from core.errors import RoleNameTakenError.
+
+  В конце вывода должно быть:
+
+  ошибка: role_name_taken Роль с таким именем уже существует
+  ролей: 4
+
+  Последняя строка доказывает, что rollback сработал и сессия жива. Попробуй потом временно убрать rollback и посмотри, что изменится.
+
+  Напиши «готово», и перейдём к delete_role: на нём как раз удалим moderator.
+
+✻ Sautéed for 21s · done 21:06
+
+※ recap: Мы поэтапно пишем сервис управления ролями: каркас, list_roles и create_role работают, сейчас добавляем обработку занятого имени. Дальше: оберните commit в create_role в try/except
+  в src/services/role.py, поправьте RoleNameTakenError в src/core/errors.py и напишите «готово». (turn off recaps in /config)
+

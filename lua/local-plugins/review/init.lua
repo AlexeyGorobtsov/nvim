@@ -2,8 +2,9 @@
 --   M.pick()    — выбрать ветку (или #номер PR/MR) и открыть ревью
 --   M.start()   — отправить агенту команду ревью с точным диапазоном коммитов
 --   M.agent()   — сменить агента в текущей вкладке ревью (claude, codex, …)
---   M.remove()  — удалить worktree, который больше не нужен (для pre-pr/* — вместе с веткой и отчётом)
+--   M.remove()  — удалить worktree, который больше не нужен (для pre-pr/* и ai-task/* — вместе с веткой и отчётом)
 --   M.pre_pr()  — своя ветка перед PR: ревью и исправления по кругу (pre-pr/pre-pr.py)
+--   M.task()    — выполнить задание маленькими шагами, в конце тот же pre-pr (pre-pr/task.py)
 -- Worktree лежат рядом с проектом: <папка проекта>/../.reviews/<проект>/<ветка>
 
 local M = {}
@@ -493,42 +494,125 @@ end
 
 -- ── своя ветка перед PR ───────────────────────────────────
 
-local running = {} -- отчёты, над которыми pre-pr.py сейчас работает
+local running = {} -- папки .files, над которыми сейчас работает скрипт
 
-local function run_pre_pr(cwd, report, agent)
-  local script = vim.fs.joinpath(vim.fn.stdpath("config"), "pre-pr", "pre-pr.py")
+-- Запустить pre-pr/<script> в новой вкладке. results: код выхода → { что сказать, какой файл открыть рядом }
+local function run_script(script, cwd, agent, files, results)
   vim.cmd("tabnew")
   vim.cmd("tcd " .. vim.fn.fnameescape(cwd))
   local tab = vim.api.nvim_get_current_tabpage()
-  running[report] = true
-  vim.fn.jobstart({ "python3", script, "--agent", agent }, {
+  running[files] = true
+  vim.fn.jobstart({ "python3", vim.fs.joinpath(vim.fn.stdpath("config"), "pre-pr", script), "--agent", agent }, {
     term = true,
     cwd = cwd,
     on_exit = function(_, code)
-      running[report] = nil
-      -- 0 — готово, 1 — есть замечания; при остальных отчёт старый или неполный
-      notify(code == 0 and "готово к PR" or code == 1 and "закончено, нужен ты" or "pre-pr остановлен, причина в терминале",
-        code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
-      if code <= 1 and vim.api.nvim_tabpage_is_valid(tab) and vim.uv.fs_stat(report) then
+      running[files] = nil
+      -- код не из results — ошибка или Ctrl+C: файлы старые или неполные
+      local text, name = unpack(results[code] or { script .. " остановлен, причина в терминале" })
+      notify(text, code == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
+      vim.cmd("checktime") -- скрипт мог изменить уже открытый файл
+      local path = name and files .. "/" .. name
+      if path and vim.api.nvim_tabpage_is_valid(tab) and vim.uv.fs_stat(path) then
         vim.api.nvim_win_call(vim.api.nvim_tabpage_get_win(tab), function()
-          vim.cmd("botright vsplit " .. vim.fn.fnameescape(report))
+          vim.cmd("botright vsplit " .. vim.fn.fnameescape(path))
         end)
       end
     end,
   })
 end
 
-function M.pre_pr()
+-- Корень проекта и ветка, в которой сейчас работаем
+local function own_branch()
   local ok, cwd = git(vim.fn.getcwd(), { "rev-parse", "--show-toplevel" })
   if not ok then return fail("текущая папка не в git-репозитории") end
   local on_branch, branch = git(cwd, { "symbolic-ref", "--short", "-q", "HEAD" })
   if not on_branch then return fail("сейчас не выбрана ветка") end
-  local report = worktree_path(main_root(), "pre-pr/" .. branch) .. ".files/report.md"
+  return cwd, branch
+end
+
+function M.pre_pr()
+  local cwd, branch = own_branch()
+  if not cwd then return end
+  -- в worktree задания pre-pr работает прямо в нём
+  local files = (vim.startswith(branch, "ai-task/") and cwd or worktree_path(main_root(), "pre-pr/" .. branch)) .. ".files"
 
   local items = vim.tbl_map(function(a) return { name = a.name, text = "  " .. a.name } end, installed_agents())
   if #items == 0 then return fail("ни один агент не найден") end
   open_picker("Перед PR: " .. branch, function() return items end, function(choice)
-    if choice then run_pre_pr(cwd, report, choice.name) end
+    if not choice then return end
+    run_script("pre-pr.py", cwd, choice.name, files, {
+      [0] = { "готово к PR", "report.md" },
+      [1] = { "закончено, нужен ты", "report.md" },
+    })
+  end)
+end
+
+-- ── задание маленькими шагами ─────────────────────────────
+
+local function open_task_file(path)
+  vim.cmd("botright vsplit " .. vim.fn.fnameescape(path))
+  if vim.uv.fs_stat(path) or vim.api.nvim_buf_line_count(0) > 1 then return end
+  local lines = {
+    "<!--",
+    "Что должно получиться, где это в проекте, чего не трогать. Требования лучше списком: по ним потом идёт приёмка.",
+    "Написал — снова " .. config.prefix .. "t, сохранится само.",
+    "-->",
+    "",
+    "",
+  }
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  vim.api.nvim_win_set_cursor(0, { #lines, 0 })
+end
+
+-- Правки в task.md и plan.md, которые забыли сохранить
+local function save_buffers(dir)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.bo[buf].modified and vim.startswith(vim.api.nvim_buf_get_name(buf), dir .. "/") then
+      vim.api.nvim_buf_call(buf, function() vim.cmd("silent write") end)
+    end
+  end
+end
+
+-- Что скрипт сделает при запуске: по task.json
+local function task_progress(files)
+  local ok, lines = pcall(vim.fn.readfile, files .. "/task.json")
+  local decoded, state = pcall(vim.json.decode, ok and table.concat(lines, "\n") or "")
+  local steps = decoded and state.steps or {}
+  if #steps == 0 then return "составить план" end
+  local left = #vim.tbl_filter(function(s) return s.status == "todo" end, steps)
+  if left == 0 then return "все шаги сделаны, приёмка и ревью" end
+  return ("выполнять план, сделано %d из %d"):format(#steps - left, #steps)
+end
+
+function M.task()
+  local cwd, branch = own_branch()
+  if not cwd then return end
+  if vim.startswith(branch, "ai-task/") then return fail("это рабочая ветка задания, запусти из своей папки проекта") end
+  local files = worktree_path(main_root(), "ai-task/" .. branch) .. ".files"
+  if running[files] then return fail("задание уже выполняется, смотри вкладку с терминалом") end
+
+  vim.fn.mkdir(files, "p")
+  save_buffers(files)
+  if not vim.uv.fs_stat(files .. "/task.md") then return open_task_file(files .. "/task.md") end
+
+  local progress = task_progress(files)
+  local items = vim.tbl_map(function(a)
+    return { name = a.name, text = ("  ▶ %s — %s"):format(a.name, progress) }
+  end, installed_agents())
+  for _, file in ipairs({ { "task.md", "задание" }, { "plan.md", "план" }, { "result.md", "итог" } }) do
+    if vim.uv.fs_stat(files .. "/" .. file[1]) then
+      table.insert(items, { name = file[1], text = "  открыть " .. file[2], file = files .. "/" .. file[1] })
+    end
+  end
+  open_picker("Задание: " .. branch, function() return items end, function(choice)
+    if not choice then return end
+    if choice.file then return open_task_file(choice.file) end
+    run_script("task.py", cwd, choice.name, files, {
+      [0] = { "задание выполнено и проверено", "result.md" },
+      [1] = { "задание закончено, нужен ты", "result.md" },
+      [3] = { "посмотри план, потом снова " .. config.prefix .. "t", "plan.md" },
+      [4] = { "ответь на вопросы, потом снова " .. config.prefix .. "t", "task.md" },
+    })
   end)
 end
 
@@ -551,15 +635,21 @@ local function close_review(path)
   end
 end
 
--- Фиксы, которых нет ни в одной другой ветке. Забранные через cherry-pick не считаются.
+-- pre-pr/feature/a → feature/a
+local function own_name(branch)
+  return (branch:gsub("^pre%-pr/", ""):gsub("^ai%-task/", ""))
+end
+
+-- Коммиты скрипта, которых нет ни в одной другой ветке. Забранные через cherry-pick не считаются.
 -- nil — проверить не удалось
 local function pending_fixes(root, branch)
   local ok, log = git(root, {
-    "log", "--format=%H %h %s", "refs/heads/" .. branch, "--not", "--exclude=pre-pr/*", "--branches", "--remotes",
+    "log", "--format=%H %h %s", "refs/heads/" .. branch,
+    "--not", "--exclude=pre-pr/*", "--exclude=ai-task/*", "--branches", "--remotes",
   })
   if not ok then return nil, log end
   local taken = {}
-  local found, cherry = git(root, { "cherry", "refs/heads/" .. branch:gsub("^pre%-pr/", ""), "refs/heads/" .. branch })
+  local found, cherry = git(root, { "cherry", "refs/heads/" .. own_name(branch), "refs/heads/" .. branch })
   for sha in (found and cherry or ""):gmatch("%- (%x+)") do taken[sha] = true end
 
   local fixes = {}
@@ -570,7 +660,7 @@ local function pending_fixes(root, branch)
   return fixes
 end
 
--- Открытые worktree и всё, что осталось от pre-pr: ветка или отчёт без worktree
+-- Открытые worktree и всё, что осталось от pre-pr и заданий: ветка или отчёт без worktree
 local function removable(root)
   local dir, items, by_path = reviews_dir(root), {}, {}
   local function add(path, name)
@@ -585,12 +675,12 @@ local function removable(root)
     local path = vim.fs.joinpath(dir, name)
     if kind == "directory" and is_worktree(path) then
       add(path, (name:gsub("__", "/")))
-    elseif kind == "directory" and name:match("^pre%-pr__.*%.files$") then
+    elseif kind == "directory" and (name:match("^pre%-pr__.*%.files$") or name:match("^ai%-task__.*%.files$")) then
       add(path:sub(1, -#".files" - 1), (name:sub(1, -#".files" - 1):gsub("__", "/")))
     end
   end
 
-  local _, out = git(root, { "for-each-ref", "--format=%(refname)", "refs/heads/pre-pr/" })
+  local _, out = git(root, { "for-each-ref", "--format=%(refname)", "refs/heads/pre-pr/", "refs/heads/ai-task/" })
   for ref in out:gmatch("refs/heads/([^\n]+)") do
     local path = worktree_path(root, ref)
     -- в worktree может быть открыта чужая ветка с таким же именем, тогда локальную не трогаем
@@ -640,8 +730,8 @@ function M.remove()
 
   open_picker("Удалить ревью", function() return items end, function(item)
     if not item then return end
-    if running[item.path .. ".files/report.md"] then
-      return fail("pre-pr ещё работает над " .. item.name .. ", дождись конца или закрой его терминал")
+    if running[item.path .. ".files"] then
+      return fail("скрипт ещё работает над " .. item.name .. ", дождись конца или закрой его терминал")
     end
 
     local warn = {}
@@ -656,7 +746,7 @@ function M.remove()
       local fixes, err = pending_fixes(root, item.branch)
       if not fixes then return fail(err) end
       if #fixes > 0 then
-        table.insert(warn, ("Незабранные фиксы (%d):\n%s"):format(#fixes, table.concat(fixes, "\n")))
+        table.insert(warn, ("Незабранные коммиты (%d):\n%s"):format(#fixes, table.concat(fixes, "\n")))
       end
     end
     if #warn > 0 then
@@ -674,7 +764,8 @@ function M.setup(opts)
   vim.keymap.set("n", p .. "s", M.start, { desc = "Ревью: запустить агента" })
   vim.keymap.set("n", p .. "a", M.agent, { desc = "Ревью: сменить агента" })
   vim.keymap.set("n", p .. "p", M.pre_pr, { desc = "Своя ветка перед PR: ревью и исправления" })
-  vim.keymap.set("n", p .. "x", M.remove, { desc = "Ревью: удалить worktree (pre-pr — с веткой и отчётом)" })
+  vim.keymap.set("n", p .. "t", M.task, { desc = "Задание: план, выполнение по шагам, ревью" })
+  vim.keymap.set("n", p .. "x", M.remove, { desc = "Ревью: удалить worktree (pre-pr и задание — с веткой и отчётом)" })
 end
 
 return M

@@ -32,13 +32,14 @@ HERE = Path(__file__).resolve().parent
 PRIORITIES = ["P0", "P1", "P2", "P3"]
 BASES = ["main", "master", "develop", "dev"]
 CHECK_SCRIPTS = ["lint", "typecheck", "type-check", "check-types", "tsc", "test"]
+TASK_PREFIX = "ai-task/"  # ветки, в которых работает task.py
 NOT_IN_DIFF = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "poetry.lock", "uv.lock"]
 
 # read — ревью и проверка, write — исправление. Промпт всегда идёт в stdin.
 # {out} — файл для последнего сообщения агента; если его нет в команде, ответ берётся из stdout.
 # Переопределить без правки файла: git config --global prepr.gigacode.read "gigacode --approval-mode plan"
 CLAUDE = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config", "--permission-prompts", "none"]
-CLAUDE_READ = "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git grep:*)"
+CLAUDE_READ = "Read,Grep,Glob,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git grep:*)"
 # через zsh: codex в ~/.zshrc — функция с прокси и проверкой VPN
 CODEX = ["zsh", "-ic", 'codex "$@"', "codex", "exec", "--ephemeral", "--color", "never", "-o", "{out}"]
 AGENTS = {
@@ -104,6 +105,9 @@ def run(cmd, cwd, stdin="", timeout=1800, shell=False, env=None):
         kill_group(proc)
         out, err = proc.communicate()
         return 124, out, err + f"\nпревышено время: {timeout} с"
+    except BaseException:  # Ctrl+C: иначе агент продолжит править файлы без нас
+        kill_group(proc)
+        raise
     finally:
         with running_lock:
             running.discard(proc)
@@ -268,7 +272,7 @@ def describe(item):
 # ── worktree ───────────────────────────────────────────────
 
 class Paths:
-    def __init__(self):
+    def __init__(self, prefix="pre-pr/"):
         top = git(Path.cwd(), "rev-parse", "--show-toplevel", check=False)
         if not top:
             raise Stop("текущая папка не в git-репозитории")
@@ -276,11 +280,13 @@ class Paths:
         self.branch = git(self.source, "symbolic-ref", "--short", "-q", "HEAD", check=False)
         if not self.branch:
             raise Stop("сейчас не выбрана ветка (detached HEAD)")
-        if self.branch.startswith("pre-pr/"):
-            raise Stop("это уже рабочая ветка pre-pr, запусти из своей папки проекта")
+        if self.branch.startswith(prefix):
+            raise Stop(f"{self.branch} — уже рабочая ветка скрипта, запусти из своей папки проекта")
         main = Path(git(self.source, "worktree", "list", "--porcelain").splitlines()[0][len("worktree "):])
-        self.work_branch = "pre-pr/" + self.branch
+        self.work_branch = prefix + self.branch
         self.tree = main.parent / ".reviews" / main.name / self.work_branch.replace("/", "__")
+        if self.branch.startswith(TASK_PREFIX) and Path(f"{self.source}.files", "task.json").exists():
+            self.work_branch, self.tree = self.branch, self.source  # worktree от task.py и так отдельный
         self.files = Path(f"{self.tree}.files")
         self.logs = self.files / "logs"
         self.report = self.files / "report.md"
@@ -328,12 +334,31 @@ def copy_ignored(p):
             say(f"  ! не удалось скопировать {folder}: {err.strip()[:200]}")
 
 
+def open_tree(p):
+    """Worktree на рабочей ветке: взять готовый или создать."""
+    git(p.source, "worktree", "prune")
+    if (p.tree / ".git").exists():
+        if git(p.tree, "symbolic-ref", "--short", "-q", "HEAD", check=False) != p.work_branch:
+            raise Stop(f"в {p.tree} открыта другая ветка")
+    elif git(p.source, "rev-parse", "--verify", "-q", f"refs/heads/{p.work_branch}", check=False):
+        git(p.source, "worktree", "add", "--quiet", str(p.tree), p.work_branch)
+    else:
+        git(p.source, "worktree", "add", "--quiet", "--no-track", "-b", p.work_branch, str(p.tree), p.branch)
+
+
+def fill_tree(p):
+    """То, чего нет в git: служебная папка, .env и node_modules."""
+    scratch = p.tree / ".pre-pr"
+    scratch.mkdir(exist_ok=True)
+    (scratch / ".gitignore").write_text("*\n")  # папка игнорирует сама себя
+    copy_ignored(p)
+
+
 def prepare_tree(p):
     dirty = git(p.source, "status", "--porcelain")
     if dirty:
         raise Stop(f"есть незакоммиченное, в проверку оно не попадёт. Сначала сделай коммит или stash:\n{dirty}")
 
-    git(p.source, "worktree", "prune")
     exists = git(p.source, "rev-parse", "--verify", "-q", f"refs/heads/{p.work_branch}", check=False)
     if exists and not is_ancestor(p.source, p.work_branch, p.branch):
         # разрешено продолжить, только если пользователь ничего не добавил в свою ветку
@@ -343,29 +368,41 @@ def prepare_tree(p):
                        f"git branch -D {p.work_branch}")
         say(f"Продолжаю с незабранными фиксами из {p.work_branch}")
 
-    if (p.tree / ".git").exists():
-        if git(p.tree, "symbolic-ref", "--short", "-q", "HEAD", check=False) != p.work_branch:
-            raise Stop(f"в {p.tree} открыта другая ветка")
-        dirty = git(p.tree, "status", "--porcelain")
-        if dirty:
-            raise Stop(f"в {p.tree} есть незакоммиченные правки, разберись с ними:\n{dirty}")
-    elif exists:
-        git(p.source, "worktree", "add", "--quiet", str(p.tree), p.work_branch)
-    else:
-        git(p.source, "worktree", "add", "--quiet", "--no-track", "-b", p.work_branch, str(p.tree), p.branch)
+    open_tree(p)
+    dirty = git(p.tree, "status", "--porcelain")
+    if dirty:
+        raise Stop(f"в {p.tree} есть незакоммиченные правки, разберись с ними:\n{dirty}")
     if is_ancestor(p.tree, "HEAD", p.branch):
         git(p.tree, "merge", "--quiet", "--ff-only", p.branch)
-
-    scratch = p.tree / ".pre-pr"
-    scratch.mkdir(exist_ok=True)
-    (scratch / ".gitignore").write_text("*\n")  # папка игнорирует сама себя
-    copy_ignored(p)
+    fill_tree(p)
 
 
 def discard(p):
     """Откат к последнему коммиту. Только в своём worktree; игнорируемые файлы остаются."""
     git(p.tree, "reset", "--quiet", "--hard", "HEAD")
     git(p.tree, "clean", "-fdq")
+
+
+def guard_readonly(p):
+    """Ревьюер не должен менять код. Если агент всё же изменил, выбрасываем."""
+    if git(p.tree, "status", "--porcelain"):
+        say("  ! ревьюер изменил файлы, откатываю")
+        discard(p)
+
+
+def write_diff(p, rng):
+    exclude = [f":(exclude,glob)**/{name}" for name in NOT_IN_DIFF]
+    diff = git(p.tree, "diff", "--no-ext-diff", "--no-color", "--stat", "--patch", rng, "--", ".", *exclude)
+    (p.tree / ".pre-pr" / "diff.patch").write_text(diff + "\n")
+
+
+def task_note(p):
+    """Задание от task.py: чтобы ревьюер не принял задуманное за ошибку."""
+    path = p.files / "task.json"
+    if not path.exists():
+        return ""
+    return ("Изменения сделаны по заданию ниже. То, что задание прямо требует, — не ошибка. "
+            f"Само задание выполнять не нужно.\n\n<task>\n{json.loads(path.read_text())['task']}\n</task>")
 
 
 # ── проверки проекта ───────────────────────────────────────
@@ -405,22 +442,11 @@ class Pipeline:
         self.fixer.count = 500  # чтобы номера логов не пересекались
         self.incomplete, self.checks, self.broken = [], [], {}
 
-    def write_diff(self, rng):
-        exclude = [f":(exclude,glob)**/{name}" for name in NOT_IN_DIFF]
-        diff = git(self.p.tree, "diff", "--no-ext-diff", "--no-color", "--stat", "--patch", rng, "--", ".", *exclude)
-        (self.p.tree / ".pre-pr" / "diff.patch").write_text(diff + "\n")
-
     def read_step(self, step, text, key):
         return self.reviewer.ask("read", step, text, key, self.p.tree)
 
-    def guard_readonly(self):
-        """Ревьюер не должен менять код. Если агент всё же изменил, выбрасываем."""
-        if git(self.p.tree, "status", "--porcelain"):
-            say("  ! ревьюер изменил файлы, откатываю")
-            discard(self.p)
-
     def review(self, rng, full):
-        self.write_diff(rng)
+        write_diff(self.p, rng)
         if full:
             topics = directions()
         else:
@@ -428,9 +454,10 @@ class Pipeline:
                        "Проверь, что они решают проблему, ничего не сломали в зависимом коде и не ослабили тесты.")]
         say(f"Ревью {rng[:12]}..: направлений {len(topics)}, одновременно до {self.args.jobs}")
         known, added, before = self.journal.known(), [], len(self.incomplete)
+        task = task_note(self.p)
 
         def one(topic):
-            text = prompt("review", RANGE=rng, TITLE=topic[0], DIRECTION=topic[1], KNOWN=known)
+            text = prompt("review", RANGE=rng, TITLE=topic[0], DIRECTION=topic[1], TASK=task, KNOWN=known)
             return self.read_step("ревью " + topic[0], text, "findings")
 
         def collect(title, data):
@@ -456,11 +483,11 @@ class Pipeline:
         if full:
             title = "Повторный проход"
             seen = "\n".join(f"- {i['file']}:{i['line']} — {i['title']}" for i in added) or "- ничего"
-            text = prompt("review", RANGE=rng, TITLE=title, KNOWN=known,
+            text = prompt("review", RANGE=rng, TITLE=title, TASK=task, KNOWN=known,
                           DIRECTION="Другие ревьюеры уже нашли замечания из списка ниже. Найди то, что они пропустили, "
                                     "в любой области. Найденное не повторяй.\n" + seen)
             collect(title, self.read_step(title, text, "findings"))
-        self.guard_readonly()
+        guard_readonly(self.p)
         self.journal.save()
 
     def verify(self, rng):
@@ -470,10 +497,10 @@ class Pipeline:
             if not waiting:
                 return
             say(f"Проверяю замечания: {len(waiting)}")
-            text = prompt("verify", RANGE=rng, KNOWN=self.journal.known(),
+            text = prompt("verify", RANGE=rng, TASK=task_note(self.p), KNOWN=self.journal.known(),
                           CANDIDATES="\n\n".join(describe(i) for i in waiting))
             data = self.read_step("проверка замечаний", text, "verdicts") or {}
-            self.guard_readonly()
+            guard_readonly(self.p)
             verdicts = data.get("verdicts")
             ids = {i["id"]: i for i in waiting}
             for v in verdicts if isinstance(verdicts, list) else []:
@@ -607,7 +634,7 @@ class Pipeline:
                 if start != head:
                     self.review(rng, full=number == 1 and not again and not chosen)
                 else:
-                    self.write_diff(f"{base[1]}..HEAD")
+                    write_diff(self.p, f"{base[1]}..HEAD")
                 self.verify(rng if start != head else f"{base[1]}..HEAD")
             todo = journal.by("open")
             if number and (not todo or args.review_only or number > args.rounds):
@@ -704,7 +731,7 @@ def check_agent(name):
     return 0 if ok else 1
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(prog="pre-pr", description="Ревью и исправление своей ветки перед PR")
     parser.add_argument("--agent", choices=AGENTS, default="claude", help="кто ревьюит и чинит")
     parser.add_argument("--reviewer", choices=AGENTS, help="кто ревьюит, если не --agent")
@@ -721,7 +748,7 @@ def main():
     parser.add_argument("--fix", metavar="'F5 F8'", action="append",
                         help="исправить выбранные замечания; после номера можно дописать своё решение: 'F6 возвращать 404'")
     parser.add_argument("--check-agent", action="store_true", help="проверить, что агент работает с этими флагами")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.rounds < 0 or args.jobs < 1:
         parser.error("--rounds не меньше 0, --jobs не меньше 1")
 

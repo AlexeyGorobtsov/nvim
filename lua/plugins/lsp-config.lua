@@ -478,6 +478,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
   <leader>ca  - быстрые исправления
   <leader>i   - форматировать код (или <leader>cf)
   <leader>F   - Python: fix + импорты + формат (ruff)
+  <leader>oi  - добавить импорт (Python: имя под курсором)
 
 🔍 ДИАГНОСТИКА:
   [d       - предыдущая ошибка
