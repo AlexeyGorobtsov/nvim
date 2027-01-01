@@ -1,4 +1,5 @@
-// Клавиши внутри страницы окна SideSearch. После правки запустить install.sh.
+// Клавиши внутри страницы. Файл общий: расширение Chrome и окно SideSearch (side-search/).
+// После правки: для окна запустить install.sh, в Chrome обновить расширение на chrome://extensions.
 //   j k — прокрутка, d u — полстраницы, gg G — начало и конец, H L — назад и вперёд
 //   f — буквы возле ссылок, i — в поле ввода, Esc — из поля или отмена букв
 // Клавиши берутся по месту на клавиатуре (event.code), поэтому работают и в русской раскладке.
@@ -17,7 +18,7 @@
 
   const isField = (el) =>
     el instanceof HTMLElement &&
-    (el.isContentEditable || el.matches("textarea, select") || (el.matches("input") && !NOT_TEXT.includes(el.type)));
+    (el.isContentEditable || el.editContext || el.matches("textarea, select") || (el.matches("input") && !NOT_TEXT.includes(el.type)));
 
   // Видимая часть элемента на экране или null.
   function visibleRect(el) {
@@ -166,8 +167,12 @@
   }
 
   addEventListener("keydown", (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-    if (!handle(event)) return;
+    if (globalThis.keysOff) return; // сайт выключен в расширении Chrome
+    const modified = event.metaKey || event.ctrlKey || event.altKey || event.isComposing;
+    if (modified || !handle(event)) {
+      allowFocus = Date.now() + 1000; // сочетание самого сайта, например / или Cmd+K, может открыть поиск
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
@@ -176,6 +181,7 @@
   // если поле выбрал не пользователь.
   addEventListener("pointerdown", () => { allowFocus = Date.now() + 1000; hideHints(); }, true);
   addEventListener("focusin", (event) => {
+    if (globalThis.keysOff) return;
     const target = event.composedPath()[0];
     if (isField(target) && Date.now() > allowFocus && !isField(event.relatedTarget)) target.blur();
   }, true);

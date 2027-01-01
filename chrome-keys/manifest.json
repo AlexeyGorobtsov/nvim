@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Клавиши как в nvim",
+  "description": "j k d u gg G — прокрутка, f — ссылки по буквам, i — поле ввода, H L — назад и вперёд",
+  "version": "1.0",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage"],
+  "content_scripts": [
+    { "matches": ["http://*/*", "https://*/*"], "js": ["site.js", "keys.js"], "run_at": "document_start" }
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Клавиши на этом сайте: включить / выключить" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+K" } }
+  }
+}

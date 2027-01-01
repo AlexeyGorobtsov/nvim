@@ -92,7 +92,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
         let config = WKWebViewConfiguration()
         config.applicationNameForUserAgent = "Version/27.0 Safari/605.1.15" // сайты видят обычный Safari
-        // клавиши внутри страницы (прокрутка, ссылки по буквам) — в keys.js
+        // клавиши внутри страницы (прокрутка, ссылки по буквам) — в ../chrome-keys/keys.js
         if let file = Bundle.main.url(forResource: "keys", withExtension: "js"),
            let source = try? String(contentsOf: file, encoding: .utf8) {
             config.userContentController.addUserScript(WKUserScript(
