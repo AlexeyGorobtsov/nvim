@@ -1,7 +1,7 @@
 #!/bin/sh
 # Собирает окно поиска SideSearch и подключает команду s к ~/.zshrc.
 # Запуск: ~/.config/nvim/side-search/install.sh
-# После правки main.swift запустить ещё раз, чтобы пересобрать.
+# После правки main.swift или keys.js запустить ещё раз, чтобы пересобрать.
 set -e
 src="$(cd "$(dirname "$0")" && pwd)"
 app="$HOME/.local/share/side-search/SideSearch.app"
@@ -12,8 +12,9 @@ if ! xcode-select -p >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$src/Info.plist" "$app/Contents/Info.plist"
+cp "$src/keys.js" "$app/Contents/Resources/keys.js"
 swiftc -O "$src/main.swift" -o "$app/Contents/MacOS/SideSearch"
 codesign --force -s - "$app" 2>/dev/null
 

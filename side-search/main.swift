@@ -29,6 +29,9 @@ func target(_ text: String) -> URL? {
 final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
 
+    // Esc, который не обработала страница, иначе закрыл бы окно вместе с программой.
+    override func cancelOperation(_ sender: Any?) {}
+
     // Меню у программы нет, поэтому сочетания с Command разбираем сами.
     // Коды клавиш не зависят от раскладки.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -89,6 +92,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
         let config = WKWebViewConfiguration()
         config.applicationNameForUserAgent = "Version/27.0 Safari/605.1.15" // сайты видят обычный Safari
+        // клавиши внутри страницы (прокрутка, ссылки по буквам) — в keys.js
+        if let file = Bundle.main.url(forResource: "keys", withExtension: "js"),
+           let source = try? String(contentsOf: file, encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true,
+                in: .world(name: "side-search"))) // отдельно от скриптов самой страницы
+        } else {
+            NSLog("SideSearch: нет keys.js, запустите install.sh")
+        }
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -105,8 +117,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     }
 
     // Клавиши работают из любой программы, пока окно запущено (в том числе спрятанное):
+    //   Option+Tab — перевести клавиатуру в окно и обратно, окно остаётся на экране;
     //   Option+Esc — спрятать или показать, Cmd+Esc — закрыть.
-    // Другая клавиша: поменять kVK_Escape и optionKey/cmdKey (ещё есть controlKey, shiftKey; складываются через |).
+    // Другая клавиша: поменять kVK_… и optionKey/cmdKey в списке hotKeys
+    // (ещё есть controlKey, shiftKey; складываются через |).
     func registerKeys() {
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
@@ -118,24 +132,41 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             DispatchQueue.main.async { (NSApp.delegate as? App)?.keyPressed(number) }
             return noErr
         }, 1, &pressed, nil, nil)
-        for (number, modifiers) in [(UInt32(1), optionKey), (UInt32(2), cmdKey)] {
+        let hotKeys: [(number: UInt32, code: Int, modifiers: Int)] = [
+            (1, kVK_Escape, optionKey), (2, kVK_Escape, cmdKey), (3, kVK_Tab, optionKey),
+        ]
+        for (number, code, modifiers) in hotKeys {
             var key: EventHotKeyRef?
             let status = RegisterEventHotKey(
-                UInt32(kVK_Escape), UInt32(modifiers), EventHotKeyID(signature: 0x53534348, id: number),
+                UInt32(code), UInt32(modifiers), EventHotKeyID(signature: 0x53534348, id: number),
                 GetApplicationEventTarget(), 0, &key)
             if status != noErr { NSLog("SideSearch: клавиша %d занята другой программой (%d)", number, status) }
         }
     }
 
     func keyPressed(_ number: UInt32) {
-        if number == 2 { NSApp.terminate(nil) }
-        else if panel.isVisible { panel.orderOut(nil) }
-        else { panel.orderFrontRegardless() }
+        switch number {
+        case 2: NSApp.terminate(nil)
+        case 3: if panel.isVisible && panel.isKeyWindow { releaseFocus() } else { focusPanel() }
+        default: if panel.isVisible { panel.orderOut(nil) } else { focusPanel() }
+        }
+    }
+
+    // Показать окно и отдать ему клавиатуру. Терминал при этом остаётся активной программой.
+    func focusPanel() {
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(web)
+    }
+
+    // Вернуть клавиатуру Терминалу, не убирая окно: спрятанное окно её отдаёт, а показ без фокуса не забирает.
+    func releaseFocus() {
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
     }
 
     func show(_ text: String) {
         if let url = target(text) { web.load(URLRequest(url: url)) }
-        panel.orderFrontRegardless() // показать, не забирая ввод у Терминала
+        focusPanel()
     }
 
     func windowWillClose(_ note: Notification) { NSApp.terminate(nil) }
